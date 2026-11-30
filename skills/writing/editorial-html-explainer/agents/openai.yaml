@@ -1,6 +1,6 @@
 interface:
   display_name: "Editorial HTML Explainer"
-  short_description: "Stone/IKB long-form HTML explainer"
+  short_description: "Stone/IKB long-form HTML explainer or review page"
   default_prompt: "Use $editorial-html-explainer to write a long-form visual HTML explainer of <topic>."
 
 policy:

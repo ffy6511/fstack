@@ -4,6 +4,8 @@ description: >
   Write a self-contained long-form visual HTML explainer (scrollable article,
   not slides): stone/slate editorial page, IKB accent, centered column, fixed
   right TOC, Maple Mono highlighted code, Mermaid + hand-built diagrams.
+  Also covers review mode: per-item decision cards with a recommended option,
+  sticky approval progress, and a copy-Markdown handoff.
   Invoke with /editorial-html-explainer. Manual only — do not auto-run on
   generic "write HTML" or architecture-review requests.
 disable-model-invocation: true
@@ -18,9 +20,10 @@ One self-contained `.html`. Visual first, prose sparse. Copy the scaffold; do no
 1. Collect: topic, audience, language (match `html lang` to the user), output path. If the page teaches a codebase, gather the real files first — do not invent snippets.
 2. Read [references/style.md](references/style.md) — tokens, layout, TOC, code, page spine.
 3. Read [references/diagrams.md](references/diagrams.md) — which visual to use.
-4. Copy [assets/scaffold.html](assets/scaffold.html) to the output path. Keep the `<head>` scripts and CSS unless the user names a different accent. Replace every `{{…}}`.
-5. Fill `main`: header → optional opening map → numbered sections with `id`s → closing takeaway. Wire the same ids into **both** TOCs (header + rail).
-6. Run the QA list below, then open the file (`open` on macOS) and give the user the absolute path.
+4. Branch on the job. **Explain** → copy [assets/scaffold.html](assets/scaffold.html) and keep the explainer spine. **拍板/审批** (approve a list of edits, pick a variant, sign off) → read [references/review-mode.md](references/review-mode.md) and use its spine instead: same chrome, review cards, five decision states, a recommended option, sticky progress, copy-Markdown handoff.
+5. Copy [assets/scaffold.html](assets/scaffold.html) to the output path (explainer) or start from the review-mode section list (审批). Keep the `<head>` scripts and CSS unless the user names a different accent.
+6. Fill `main`: header → optional opening map → numbered sections with `id`s → closing takeaway (explainer), or header → diagnosis → sticky toolbar → priority sections → handoff (审批). Wire the same ids into **both** TOCs (header + rail).
+7. Run the QA list below, then open the file (`open` on macOS) and give the user the absolute path.
 
 Default output: a path the user named; else next to the topic files, not inside an unrelated repo.
 
@@ -32,6 +35,7 @@ Default output: a path the user named; else next to the topic files, not inside 
 - Diagrams: Mermaid for graphs/sequences; hand-built divs for mass, stacks, horizontal state rows. Mix them. Keep the scaffold mermaid **click-to-zoom lightbox** (website docs behaviour). Do not drop it.
 - Readable type. No `text-[10px] uppercase tracking-wider` on Chinese inside a narrow dark column.
 - Horizontal sequences are a row (overflow-x if needed), not a vertical `stateDiagram-v2`.
+- Review mode: one annotation ≠ one decision — split when two changes can be approved independently. The recommendation is pre-marked but **not** auto-selected; `hold` items stay undecided and name the missing fact. Never write a literal closing script tag inside a script (it truncates the block and the page silently renders nothing).
 - Open after write.
 
 ## Do not
@@ -51,3 +55,4 @@ QA, then tell the user the absolute path. Fix failures in the same turn.
 - No mass / state row parked in a half-width column. No 10px uppercase Chinese.
 - Opening map + numbered sections + a one-sentence close are all present unless the user asked for a different spine.
 - Each `pre.mermaid` renders; click opens the fullscreen zoom lightbox (`Esc` / `+/-` / `0`). No leftover “Syntax error in text”.
+- Review mode: every item renders with 原文 / 批注 / 判断 / 建议 / 替换文本; a radio updates progress and the summary; `一键采用推荐` never overwrites a decided item; `只看未决` shows 0 cards once all are decided; refresh keeps decisions.
