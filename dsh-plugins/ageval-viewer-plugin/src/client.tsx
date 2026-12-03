@@ -866,17 +866,37 @@ export function trackingGroups(runs: any[]) {
   }
   return [...servers];
 }
-export function TrackingTable({ runs, grouped = false, selectedIds, sending, busy, onToggle, onOpen, onRefresh, onArchive, onStage, onAutoUpdate, onRemove, onInfo, infoId, expanded, label, setLabel, onCheckpoint }: any) {
+export function TrackingTable({ runs, grouped = false, selectedIds, sending, busy, onToggle, onOpen, onRefresh, onArchive, onStage, onAutoUpdate, onRemove, onInfo, infoId, expanded, label, setLabel, onCheckpoint, collapsed = [], onToggleCollapse }: any) {
   const heading = (glyph: any, text: string) => h('span', { className: 'ageval-column-title' }, h(glyph, { width: 14, height: 14, 'aria-hidden': true }), text);
-  const groupRow = (key: string, label: string, path?: string) => h('tbody', { key }, h('tr', { className: 'ageval-tracking-scope-row' + (path ? ' ageval-tracking-dataset-row' : '') }, h('th', { colSpan: 7, title: path }, label)));
+  const groupRow = (key: string, label: string) => h('tbody', { key }, h('tr', { className: 'ageval-tracking-scope-row' }, h('th', { colSpan: 7 }, label)));
   const renderRun = (run: any) => {
       const stages = [...run.stages];
       const last = stages.at(-1);
       if (!run.suppressLatestPreview && run.latest && (!last || last.row && JSON.stringify([last.row, last.revision]) !== JSON.stringify([run.latest.row, run.latest.revision]))) stages.push({ ...run.latest, label: '当前观测', preview: true });
+      const collapsedRun = collapsed.includes(run.id);
+      const stageCount = stages.length;
+      const signed = (value: any) => typeof value === 'number' ? (value >= 0 ? '+' : '') + value : '—';
+      const renderStage = (stage: any, index: number) => {
+        const d = stage.delta;
+        return h('tr', { key: stage.id || stage.at + ':' + index, className: 'ageval-tracking-stage-row' },
+          h('td', { className: 'ageval-stage-mark', 'aria-hidden': true }, h(index === 0 ? BenchIcon : TimeIcon, { width: 14, height: 14 })),
+          h('td', { className: 'ageval-table-identity' }, h('span', { className: 'ageval-stage-label' }, stage.label),
+            h('div', { className: 'ageval-subline', title: stage.readError || undefined }, stage.readError ? '读取失败 · ' + stage.readError : `完成 ${stage.row?.finished ?? '—'} / ${stage.row?.expected ?? '—'}`)),
+          h('td', { className: 'ageval-table-rate' }, h(ScoreRing, { value: stage.row?.passRate })),
+          h('td', { className: 'ageval-table-counts' }, stage.row ? h(Metrics, { row: stage.row, compact: true }) : '—'),
+          h('td', { className: 'ageval-table-delta', title: deltaLabel(d) }, d?.comparable ? [d.pass, d.fail, d.error].map(signed).join(' / ') : d ? '不可比较' : '—'),
+          h('td', { className: 'ageval-table-time' }, h('time', { dateTime: stage.at, title: stage.at }, formatTimestamp(stage.at))),
+          h('td', { className: 'ageval-table-actions' }, stage.id ? h('div', { className: 'ageval-floating-actions ageval-stage-actions', role: 'group', 'aria-label': '本次采样操作' }, h(ActionIcon, { glyph: TrashIcon, label: '删除这次采样记录', disabled: Boolean(busy), onClick: () => onRemove(run, stage) })) : null));
+      };
+      // Collapsed keeps the latest sampling row so the run still shows its current result.
+      const latestRow = stageCount ? [renderStage(stages[stageCount - 1], stageCount - 1)] : [];
       return h('tbody', { key: run.id, 'aria-label': run.title },
-        h('tr', { className: 'ageval-suite-group-row ageval-tracking-group-row' },
+        h('tr', { className: 'ageval-suite-group-row ageval-tracking-group-row', 'data-track-run': run.id },
           h('th', { className: 'ageval-table-check' }, h(HostCheckbox, { className: 'ageval-check ageval-check--compact', checked: selectedIds.includes(run.id), disabled: sending || (!selectedIds.includes(run.id) && selectedIds.length >= 24), onChange: () => onToggle(run.id), label: '加入 AI 分析：' + run.title })),
-          h('th', { scope: 'rowgroup', className: 'ageval-table-identity' }, h('button', { type: 'button', className: 'ageval-suite-link', onClick: () => onOpen(run), disabled: Boolean(busy), title: run.title }, run.title)),
+          h('th', { scope: 'rowgroup', className: 'ageval-table-identity' },
+            h('button', { type: 'button', className: 'ageval-collapse-btn', 'aria-expanded': !collapsedRun, title: collapsedRun ? '展开采样记录' : '收起采样记录', 'aria-label': (collapsedRun ? '展开 ' : '收起 ') + run.title, onMouseDown: (event: any) => event.preventDefault(), onClick: () => onToggleCollapse(run.id) }, icon('chevron', collapsedRun ? 'ageval-chevron' : 'ageval-chevron ageval-chevron--open')),
+            h('button', { type: 'button', className: 'ageval-suite-link', onClick: () => onOpen(run), disabled: Boolean(busy), title: run.title }, run.title),
+            stageCount ? h('span', { className: 'ageval-stage-count', 'aria-hidden': true }, String(stageCount)) : null),
           h('th', { scope: 'col', className: 'ageval-table-rate' }, heading(RateIcon, '通过率')),
           h('th', { scope: 'col', className: 'ageval-table-counts' }, heading(CountsIcon, 'P / F / E')),
           h('th', { scope: 'col', className: 'ageval-table-delta' }, 'ΔP / ΔF / ΔE'),
@@ -887,30 +907,19 @@ export function TrackingTable({ runs, grouped = false, selectedIds, sending, bus
             h(ActionIcon, { glyph: PlusIcon, label: '记录命名阶段', disabled: Boolean(busy), onClick: () => onStage(run.id) }),
             h(ActionIcon, { glyph: InfoIcon, label: '查看来源与采样设置', onClick: () => onInfo(run.id) }),
             h(ActionIcon, { glyph: run.archived ? RestoreIcon : ArchiveIcon, label: run.archived ? '恢复追踪' : '归档（不停止实验）', disabled: Boolean(busy), onClick: () => onArchive(run) })))),
+        ...(collapsedRun ? latestRow : [
         infoId === run.id ? h('tr', null, h('td', { colSpan: 7 }, h('dl', { className: 'ageval-run-details' },
           h('dt', null, '数据源'), h('dd', null, sourceDisplay(run.source)), h('dt', null, 'Suite'), h('dd', null, run.dataset + '/' + run.suite),
           h('dt', null, '采样方式'), h('dd', null, run.subscriptionInactive ? '目录订阅已取消 · 仅手动刷新' : run.autoUpdate === false ? '仅手动刷新' : '自动更新 · ' + run.refreshSeconds + ' 秒'),
           h('dt', null, '最近读取'), h('dd', null, timeLabel(run.lastSuccess)), h('dt', null, '证据状态'), h('dd', null, run.readError || run.latest?.row?.status || '等待证据'),
           h('dt', null, '存活检查'), h('dd', null, '未验证')))) : null,
-        ...stages.map((stage: any, index: number) => {
-          const d = stage.delta;
-          const signed = (value: any) => typeof value === 'number' ? (value >= 0 ? '+' : '') + value : '—';
-          return h('tr', { key: stage.id || stage.at + ':' + index, className: 'ageval-tracking-stage-row' },
-            h('td', { className: 'ageval-stage-mark', 'aria-hidden': true }, h(index === 0 ? BenchIcon : TimeIcon, { width: 14, height: 14 })),
-            h('td', { className: 'ageval-table-identity' }, h('span', { className: 'ageval-stage-label' }, stage.label),
-              h('div', { className: 'ageval-subline', title: stage.readError || undefined }, stage.readError ? '读取失败 · ' + stage.readError : `完成 ${stage.row?.finished ?? '—'} / ${stage.row?.expected ?? '—'}`)),
-            h('td', { className: 'ageval-table-rate' }, h(ScoreRing, { value: stage.row?.passRate })),
-            h('td', { className: 'ageval-table-counts' }, stage.row ? h(Metrics, { row: stage.row, compact: true }) : '—'),
-            h('td', { className: 'ageval-table-delta', title: deltaLabel(d) }, d?.comparable ? [d.pass, d.fail, d.error].map(signed).join(' / ') : d ? '不可比较' : '—'),
-            h('td', { className: 'ageval-table-time' }, h('time', { dateTime: stage.at, title: stage.at }, formatTimestamp(stage.at))),
-            h('td', { className: 'ageval-table-actions' }, stage.id ? h('div', { className: 'ageval-floating-actions ageval-stage-actions', role: 'group', 'aria-label': '本次采样操作' }, h(ActionIcon, { glyph: TrashIcon, label: '删除这次采样记录', disabled: Boolean(busy), onClick: () => onRemove(run, stage) })) : null));
-        }),
+        ...stages.map(renderStage),
         !stages.length ? h('tr', null, h('td', { colSpan: 7, className: 'ageval-source-caption' }, '暂无采样记录，点击刷新记录一次结果。')) : null,
         expanded === run.id ? h('tr', null, h('td', null), h('td', { colSpan: 6 }, h('form', { className: 'ageval-stage-form', onSubmit: (event: any) => { event.preventDefault(); onCheckpoint(run.id); } },
           h('input', { className: 'ageval-control', value: label, maxLength: 120, placeholder: '阶段名称（可选）', 'aria-label': '阶段名称', onChange: (event: any) => setLabel(event.target.value) }),
-          h(ActionIcon, { glyph: PlusIcon, label: '保存阶段检查点', type: 'submit', disabled: Boolean(busy) })))) : null);
+          h(ActionIcon, { glyph: PlusIcon, label: '保存阶段检查点', type: 'submit', disabled: Boolean(busy) })))) : null, ]));
   };
-  const bodies = grouped ? trackingGroups(runs).flatMap(([server, group]) => [groupRow(server, group.label), ...[...group.datasets].flatMap(([key, dataset]) => [groupRow(server + key, dataset.label, dataset.path), ...dataset.runs.map(renderRun)])]) : runs.map(renderRun);
+  const bodies = grouped ? trackingGroups(runs).flatMap(([server, group]) => [groupRow(server, group.label), ...[...group.datasets.values()].flatMap(dataset => dataset.runs.map(renderRun))]) : runs.map(renderRun);
   return h('table', { className: 'ageval-suite-table ageval-tracking-table', 'aria-label': '追踪实验阶段进度' },
     h('colgroup', null, h('col', { className: 'ageval-col-check' }), h('col'), h('col', { className: 'ageval-col-rate' }), h('col', { className: 'ageval-col-counts' }), h('col', { className: 'ageval-col-delta' }), h('col', { className: 'ageval-col-time' }), h('col', { className: 'ageval-col-actions' })), ...bodies);
 }
@@ -942,7 +951,9 @@ export function TrackingPanel({ ctx, props, source = null, recent = [] }: { ctx:
   const [expanded, setExpanded] = useState(''), [label, setLabel] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [infoId, setInfoId] = useState('');
-  const alive = useRef(true), version = useRef(0), listVersion = useRef(0);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [activeTrackId, setActiveTrackId] = useState('');
+  const alive = useRef(true), version = useRef(0), listVersion = useRef(0), scrollRef = useRef<HTMLDivElement | null>(null);
   const load = useCallback(async () => {
     const request = ++listVersion.current;
     const result = await readJson(API + '/tracking');
@@ -1004,28 +1015,58 @@ export function TrackingPanel({ ctx, props, source = null, recent = [] }: { ctx:
     } catch (cause: any) { if (alive.current) setError(cause.message); }
     finally { if (alive.current) setSending(false); }
   };
+  const visible = runs.filter(run => showArchived ? run.archived : !run.archived);
+  const trackRuns = trackingGroups(visible).flatMap(([, group]: any) => [...group.datasets.values()].flatMap((dataset: any) => dataset.runs));
+  const trackKey = trackRuns.map(run => run.id).join(',');
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root || trackRuns.length < 2) { setActiveTrackId(''); return; }
+    const nodes = [...root.querySelectorAll<HTMLElement>('[data-track-run]')];
+    const seen = new Map<string, number>();
+    const pick = () => { const top = [...seen.entries()].sort((a, b) => a[1] - b[1])[0]; if (top) setActiveTrackId(top[0]); };
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) { const id = entry.target.getAttribute('data-track-run'); if (!id) continue; if (entry.isIntersecting) seen.set(id, entry.boundingClientRect.top); else seen.delete(id); }
+      pick();
+    }, { root, rootMargin: '0px 0px -55% 0px', threshold: [0, 0.25] });
+    nodes.forEach(node => observer.observe(node));
+    setActiveTrackId(trackRuns[0]?.id ?? '');
+    return () => observer.disconnect();
+  }, [trackKey]);
+  const jumpTrack = (id: string) => {
+    const root = scrollRef.current; const el = root?.querySelector<HTMLElement>('[data-track-run="' + id + '"]');
+    if (!root || !el) return;
+    const dest = Math.max(0, el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - 4);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    root.scrollTo({ top: dest, behavior: reduced ? 'auto' : 'smooth' });
+  };
+  const toggleCollapse = (id: string) => setCollapsed(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id]);
+  const allCollapsed = trackRuns.length > 0 && trackRuns.every(run => collapsed.includes(run.id));
+  const toggleAllCollapsed = () => setCollapsed(allCollapsed ? [] : trackRuns.map(run => run.id));
   if (attempt) return h(AttemptView, { attempt, onBack: () => { version.current++; setAttempt(null); setError(''); } });
   if (detail) return h(DetailView, { data: detail, selected: selectedIds.includes(active.id), error, busy: busy ? dict.loading : '', onBack: () => { version.current++; setDetail(null); setActive(null); setError(''); }, onToggle: () => toggleAnalysis(active.id), onAttempt: openAttempt, onTimings: (items: TimingItem[]) => readJson(API + '/tracking/timings', { method: 'POST', body: JSON.stringify({ id: active.id, items }) }) });
-  const visible = runs.filter(run => showArchived ? run.archived : !run.archived);
   return h('div', { className: 'ageval-tracking' },
     h('div', { className: 'ageval-tracking-toolbar' },
       h('span', { className: 'ageval-source-caption' }, showArchived ? '已归档采样记录' : '采样记录'),
       h(Button, { onClick: () => setSubscribeOpen(true), disabled: Boolean(busy) }, '订阅目录'),
       h(ActionIcon, { glyph: showArchived ? TimeIcon : ArchiveIcon, label: showArchived ? '返回追踪中' : '查看已归档', onClick: () => setShowArchived(value => !value) }),
-      h(ActionIcon, { glyph: RefreshIcon, label: busy === 'all' ? '刷新中…' : '刷新全部 suite', disabled: Boolean(busy) || !visible.length, onClick: () => void action('refresh', {}) })),
+      h(ActionIcon, { glyph: RefreshIcon, label: busy === 'all' ? '刷新中…' : '刷新全部 suite', disabled: Boolean(busy) || !visible.length, onClick: () => void action('refresh', {}) }),
+      visible.length > 1 ? h(Button, { quiet: true, disabled: Boolean(busy), onClick: toggleAllCollapsed, label: allCollapsed ? '展开全部实验' : '收起全部实验' }, allCollapsed ? dict.expandAll : dict.collapseAll) : null),
     h(Banner, { error, message }),
-    h('div', { className: 'ageval-tracking-scroll' },
-      !showArchived ? h(SubscriptionList, { subscriptions, busy, onScan: (id: string) => void action('subscriptions/scan', { id }), onRemove: setRemoveSubscription }) : null,
-      visible.length ? h(TrackingTable, {
-      runs: visible, grouped: true, selectedIds, sending, busy, onToggle: toggleAnalysis, onOpen: open,
-      onRefresh: (id: string) => void action('refresh', { id }),
-      onArchive: (run: any) => void action('archive', { id: run.id, archived: !run.archived }),
-      onAutoUpdate: (id: string, enabled: boolean) => void action('auto-update', { id, enabled }),
-      onRemove: (run: any, stage: any) => setDeleteTarget({ id: run.id, title: run.title, stage }),
-      infoId, onInfo: (id: string) => setInfoId(value => value === id ? '' : id),
-      onStage: (id: string) => { setExpanded(value => value === id ? '' : id); setLabel(''); }, expanded, label, setLabel,
-      onCheckpoint: (id: string) => { void action('refresh', { id, label: label.trim(), checkpoint: true }); setLabel(''); },
-    }) : h('div', { className: 'ageval-empty' }, showArchived ? '没有已归档记录' : subscriptions.length ? '还没有符合条件的 suite run。目录订阅会继续扫描。' : '暂无追踪记录。可订阅目录，也可在浏览结果中登记单个 suite。')),
+    h('div', { className: 'ageval-tracking-stage' },
+      h('div', { ref: scrollRef, className: 'ageval-tracking-scroll' },
+        !showArchived ? h(SubscriptionList, { subscriptions, busy, onScan: (id: string) => void action('subscriptions/scan', { id }), onRemove: setRemoveSubscription }) : null,
+        visible.length ? h(TrackingTable, {
+        runs: visible, grouped: true, selectedIds, sending, busy, onToggle: toggleAnalysis, onOpen: open,
+        onRefresh: (id: string) => void action('refresh', { id }),
+        onArchive: (run: any) => void action('archive', { id: run.id, archived: !run.archived }),
+        onAutoUpdate: (id: string, enabled: boolean) => void action('auto-update', { id, enabled }),
+        onRemove: (run: any, stage: any) => setDeleteTarget({ id: run.id, title: run.title, stage }),
+        infoId, onInfo: (id: string) => setInfoId(value => value === id ? '' : id),
+        onStage: (id: string) => { setExpanded(value => value === id ? '' : id); setLabel(''); }, expanded, label, setLabel,
+        onCheckpoint: (id: string) => { void action('refresh', { id, label: label.trim(), checkpoint: true }); setLabel(''); },
+        collapsed, onToggleCollapse: toggleCollapse,
+      }) : h('div', { className: 'ageval-empty' }, showArchived ? '没有已归档记录' : subscriptions.length ? '还没有符合条件的 suite run。目录订阅会继续扫描。' : '暂无追踪记录。可订阅目录，也可在浏览结果中登记单个 suite。')),
+      trackRuns.length > 1 ? h(Outline, { items: trackRuns.map(run => ({ id: run.id, text: run.title, icon: 'grid', major: '', weight: (run.stages?.length || 0) + 1 })), activeId: activeTrackId, onJump: jumpTrack }) : null),
     h('p', { className: 'ageval-tracking-note' }, '手动刷新每次保存一行；自动采样有变化时每 5 分钟保存。Δ 为净变化，进程存活未验证。'),
     h('div', { className: 'ageval-composer' },
       h('input', { className: 'ageval-control', value: question, disabled: sending, placeholder: '让 AI 分析已选追踪记录和阶段变化…', 'aria-label': '追踪记录分析问题', maxLength: 12000, onChange: (event: any) => setQuestion(event.target.value), onKeyDown: (event: any) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void sendAnalysis('current'); } } }),

@@ -1505,6 +1505,50 @@ body {
 .ageval-tracking-group-row .ageval-suite-link {
   font: inherit;
 }
+.ageval-tracking-group-row .ageval-table-identity {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ageval-tracking-group-row .ageval-table-identity .ageval-suite-link {
+  flex: 1;
+  min-width: 0;
+}
+.ageval-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--ageval-text-secondary);
+  cursor: pointer;
+}
+.ageval-collapse-btn:hover {
+  color: var(--ageval-text);
+  background: var(--ageval-hover);
+}
+.ageval-collapse-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+.ageval-stage-count {
+  flex-shrink: 0;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  corner-shape: round;
+  background: var(--ageval-surface-soft);
+  color: var(--ageval-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
 .ageval-run-details {
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr);
@@ -1604,11 +1648,17 @@ body {
   flex: 1;
   min-width: 120px;
 }
+.ageval-tracking-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .ageval-tracking-scroll {
   min-height: 0;
   flex: 1;
   overflow: auto;
-  padding: 0 0 12px;
+  padding: 0 28px 12px 0;
 }
 .ageval-subscription-scope,
 .ageval-subscriptions {
@@ -1652,10 +1702,6 @@ body {
   font-size: 12px;
   font-weight: 500;
   text-align: left;
-}
-.ageval-tracking-table .ageval-tracking-dataset-row th {
-  padding-inline-start: calc(var(--ageval-inset) + 14px);
-  font-weight: 400;
 }
 .ageval-tracked-heading {
   display: flex;
