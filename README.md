@@ -16,7 +16,8 @@ agents/
   obsidian/AGENTS.md vault 的目录、隐私、笔记格式
   dev/AGENTS.md      软件仓库里能复用的短说明
 automations/
-  obsidian/          本机定时任务
+  obsidian/          vault 里到点跑的雷达
+  qoder/             Qoder 桌面里到点跑的任务
 bots/
   skills/            目录同 grokbot-skills 仓库根
   automations/       Grok Bot 的 routine
