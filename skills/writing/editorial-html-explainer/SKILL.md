@@ -5,7 +5,8 @@ description: >
   not slides): stone/slate editorial page, IKB accent, centered column, fixed
   right TOC, Maple Mono highlighted code, Mermaid + hand-built diagrams.
   Also covers review mode: per-item decision cards with a recommended option,
-  sticky approval progress, and a copy-Markdown handoff.
+  sticky approval progress, and a copy-Markdown handoff. Includes a reusable
+  Git-style side-by-side diff and an editable draft for text approvals.
   Invoke with /editorial-html-explainer. Manual only — do not auto-run on
   generic "write HTML" or architecture-review requests.
 disable-model-invocation: true
@@ -21,9 +22,10 @@ One self-contained `.html`. Visual first, prose sparse. Copy the scaffold; do no
 2. Read [references/style.md](references/style.md) — tokens, layout, TOC, code, page spine.
 3. Read [references/diagrams.md](references/diagrams.md) — which visual to use.
 4. Branch on the job. **Explain** → copy [assets/scaffold.html](assets/scaffold.html) and keep the explainer spine. **拍板/审批** (approve a list of edits, pick a variant, sign off) → read [references/review-mode.md](references/review-mode.md) and use its spine instead: same chrome, review cards, five decision states, a recommended option, sticky progress, copy-Markdown handoff.
-5. Copy [assets/scaffold.html](assets/scaffold.html) to the output path (explainer) or start from the review-mode section list (审批). Keep the `<head>` scripts and CSS unless the user names a different accent.
-6. Fill `main`: header → optional opening map → numbered sections with `id`s → closing takeaway (explainer), or header → diagnosis → sticky toolbar → priority sections → handoff (审批). Wire the same ids into **both** TOCs (header + rail).
-7. Run the QA list below, then open the file (`open` on macOS) and give the user the absolute path.
+5. For before/after text changes in either mode, use the bundled [side-by-side text diff](references/text-diff.md). In approval mode, use the [editable draft](references/review-mode.md#editable-draft) for `采纳·需调整`.
+6. Copy [assets/scaffold.html](assets/scaffold.html) to the output path (explainer) or start from the review-mode section list (审批). Keep the `<head>` scripts and CSS unless the user names a different accent.
+7. Fill `main`: header → optional opening map → numbered sections with `id`s → closing takeaway (explainer), or header → diagnosis → sticky toolbar → priority sections → handoff (审批). Wire the same ids into **both** TOCs (header + rail).
+8. Run the QA list below, then open the file (`open` on macOS) and give the user the absolute path.
 
 Default output: a path the user named; else next to the topic files, not inside an unrelated repo.
 
@@ -31,7 +33,7 @@ Default output: a path the user named; else next to the topic files, not inside 
 
 - Single HTML file. Tailwind CDN + Mermaid 11 ESM + highlight.js 11. No app framework.
 - **Content stays centered** (`main.max-w-5xl.mx-auto`). TOC is `fixed` to the **viewport right**, shown only at `2xl+`. Never put TOC in the same flex/grid row as `main` — that shifts the article off-center.
-- Code: local **Maple Mono CN** stack; every block is `<pre><code class="language-…">`. Highlight only those nodes (leave `pre.mermaid` alone).
+- Code: local **Maple Mono CN** stack; every block is `<pre><code class="language-…">`. Highlight only ordinary code blocks. Leave `pre.mermaid` and `.text-diff` alone.
 - Diagrams: Mermaid for graphs/sequences; hand-built divs for mass, stacks, horizontal state rows. Mix them. Keep the scaffold mermaid **click-to-zoom lightbox** (website docs behaviour). Do not drop it.
 - Readable type. No `text-[10px] uppercase tracking-wider` on Chinese inside a narrow dark column.
 - Horizontal sequences are a row (overflow-x if needed), not a vertical `stateDiagram-v2`.
@@ -52,6 +54,7 @@ QA, then tell the user the absolute path. Fix failures in the same turn.
 - Content column is centered; TOC is not in the same flex/grid as `main`.
 - Every rail/header TOC href has an `id`. Highlight.js never touches `pre.mermaid`.
 - Code blocks have `language-*`, a path figcaption, and escaped `>` / `<`.
+- Text changes use the bundled diff. Check that the left red `−` and right green `+` mark changed spans and that shared text has no inline highlight.
 - No mass / state row parked in a half-width column. No 10px uppercase Chinese.
 - Opening map + numbered sections + a one-sentence close are all present unless the user asked for a different spine.
 - Each `pre.mermaid` renders; click opens the fullscreen zoom lightbox (`Esc` / `+/-` / `0`). No leftover “Syntax error in text”.

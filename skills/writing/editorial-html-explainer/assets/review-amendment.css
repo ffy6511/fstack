@@ -1,0 +1,30 @@
+.amend-editor[hidden], .review-note[hidden] { display: none; }
+.amend-editor { margin-top: .45rem; }
+.amend-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; margin-bottom: .55rem; color: #475569; font-size: .8125rem; }
+.amend-tools [data-amend-status] { margin-left: auto; }
+.amend-picker { display: flex; align-items: center; gap: .5rem; }
+.amend-picker select { max-width: 100%; padding: .3rem .45rem; border: 1px solid #cbd5e1; border-radius: .3rem; color: #1f2328; background: #fff; font: inherit; }
+.amend-comparison .diff-header > span:last-child { background: #eef4ff; }
+.amend-side { display: grid; grid-template-columns: 1.7rem minmax(0, 1fr); color: #1f2328; }
+.amend-sign { visibility: hidden; padding-top: .6rem; text-align: center; font: 600 .8rem/1.65 ui-monospace, monospace; user-select: none; }
+.amend-side.diff-removed .amend-sign, .amend-side.diff-added .amend-sign { visibility: visible; }
+.amend-side.diff-removed .amend-sign { color: #82071e; }
+.amend-side.diff-added .amend-sign { color: #116329; }
+.amend-input { position: relative; min-width: 0; min-height: 4rem; }
+.amend-input:focus-within { box-shadow: inset 0 0 0 2px #002fa7; }
+.amend-comparison .amend-text, .amend-comparison .amend-text code {
+  font: 400 .875rem/1.65 "Maple Mono CN", "Maple Mono", "Maple Mono NF", ui-monospace, monospace !important;
+  font-feature-settings: normal;
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  tab-size: 4;
+}
+.amend-comparison .amend-text {
+  box-sizing: border-box; width: 100%; margin: 0; border: 0; border-radius: 0; padding: .58rem .75rem .58rem 0;
+  white-space: pre-wrap; overflow-wrap: anywhere; text-align: left;
+}
+.amend-input textarea.amend-text { position: absolute; inset: 0; height: 100%; resize: none; color: transparent; caret-color: #1f2328; background: transparent; outline: none; overflow: hidden; }
+.amend-input textarea.amend-text::selection { color: transparent; background: rgb(59 130 246 / .26); }
+.amend-input.is-composing pre { visibility: hidden; }
+.amend-input.is-composing textarea.amend-text { color: #1f2328; }
+@media print { .amend-input textarea { display: none !important; } }

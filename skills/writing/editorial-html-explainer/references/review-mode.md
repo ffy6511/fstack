@@ -30,16 +30,27 @@ One JSON array in a `type="application/json"` block with `id="items-data"`:
 | `verdict` | 判断 + 证据（哪张表、哪个数、哪一页） |
 | `correction` | 我上一轮说错的地方，渲染成 ⚠；只在真有更正时出现 |
 | `advice` | 建议改法（含取舍与代价） |
-| `fix` | 可直接抄的替换文本，等宽深色块 |
+| `fix` | 可直接抄的替换文本。有前后版本时交给文字差异组件 |
+| `edits` | 该项可独立调整的前后文本块，格式见[文字差异组件](text-diff.md)。`new` 为完整推荐稿，`id` 可标识同一审批项内的不同文本块 |
 | `rec` | `approve` / `amend` / `reject` / `hold`，供「一键采用推荐」 |
 
 `hold` means “缺一个只有 owner 有的事实”——Harbor 那格的定义、排除某个 benchmark 的真实原因、源码里到底怎么拼。**hold 项不要替用户编答案**，在 `advice` 里写清缺什么。
 
 ## Card anatomy (keep this order)
 
-chips 行（id · 优先级 · 证据 · 页码 cite link · 右侧状态）→ `h3` 标题 → `.quote` 划线原文 → `.their` 用户批注 → 判断（`<strong>判断。</strong>` + 证据）+ 可选 ⚠ 更正 → `.suggest.is-rec` 建议 + `code.fix` 替换文本 → 五态 radio → 备注 `textarea`。
+chips 行（id · 优先级 · 证据 · 页码 cite link · 右侧状态）→ `h3` 标题 → `.quote` 划线原文 → `.their` 用户批注 → 判断（`<strong>判断。</strong>` + 证据）+ 可选 ⚠ 更正 → `.suggest.is-rec` 建议 + 替换文本 → 五态 radio → 备注 `textarea`。
+
+有原文和修改稿的条目统一复用[文字差异组件](text-diff.md)。在标题下展示主要差异，将完整替换文本放入可展开的对照。审批按钮仍放在同一卡片末尾。
 
 Five states: `pending 待审` · `approve 采纳` · `amend 采纳·需调整` · `reject 不改` · `hold 待确认`. Recommended state is visually pre-marked (border + `RECOMMENDED` chip on the suggestion), **not** auto-selected — a page that opens 12/12 decided is a page the user cannot review.
+
+## Editable draft
+
+For text approvals with `item.edits`, use the editable diff when the reviewer chooses `采纳·需调整`. The left pane shows the read-only recommendation and marks removals in red. The right pane starts with the full recommended text and marks additions in green as the reviewer types. A multi-block item has a paragraph picker. Set `focusEdit` to the zero-based index of the main comparison to open that block first. Block IDs must be unique within the item. The component uses `id`, then `oldStart`, then the block index.
+
+Inline [review-amendment.css](../assets/review-amendment.css) after the text-diff styles and [review-amendment.js](../assets/review-amendment.js) before calling `initReview`. Inside your existing `[data-item-form]`, place `${ReviewAmendment.fields(item, note)}` after the radios in the card template. Pass `amendment: ReviewAmendment` to `initReview`. `fields` supplies the ordinary note field for items without editable text.
+
+The review controller persists drafts per item and block under the page’s existing storage key. Changing a decision retains its draft. The Markdown and JSON handoff includes replacement text and available line locators while the decision is `amend`. An empty replacement is an intentional deletion. The downloaded HTML embeds the draft state so the reviewer can resume editing.
 
 ## CSS (append to `<style>`)
 
@@ -85,11 +96,11 @@ initReview({
   paper: "…",                       // summary title + exported payload
   storeKey: "…-review-v1",          // localStorage namespace, one per page
   mounts: { p0: "#cards-p0", p1: "#cards-p1", p2: "#cards-p2" },
-  card: function (item, decision) { return "…<article class='review-card' id='" + item.id + "'>…"; }
+  card: function (item, decision, note) { return "…<article class='review-card' id='" + item.id + "'>…"; }
 });
 ```
 
-`card()` owns the content markup and must return the `article` plus `input[type=radio][name="decision-<id>"]` (one per state) and `textarea[data-field="note"]` inside a `[data-item-form="<id>"]`. The controller wires state, progress, filters, summary, copy / export / save / reset. Override any element id through `ids: {}`.
+`card()` owns the content markup and must return the `article` plus `input[type=radio][name="decision-<id>"]` (one per state) and either `textarea[data-field="note"]` or the editable draft fields inside a `[data-item-form="<id>"]`. The controller wires state, progress, filters, summary, copy / export / save / reset. Override any element id through `ids: {}`.
 
 ## Pitfalls
 
@@ -109,4 +120,5 @@ initReview({
 - [ ] `只看未决` 在全部已决时显示 0 张。
 - [ ] 复制 / 导出内容与屏幕一致，备注里的 `|` 已转义。
 - [ ] 刷新后决定还在；`保存到本页` 有新版本号；无 artifact 能力时退化为下载。
+- [ ] 文字审批选中 `采纳·需调整` 后，右栏从完整推荐稿开始编辑。切换段落与刷新后草稿仍在，Markdown、JSON 和下载的 HTML 都可核对调整稿。
 - [ ] 打印时 toolbar 与按钮隐藏。

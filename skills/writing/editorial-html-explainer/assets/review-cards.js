@@ -9,9 +9,9 @@
 // Page supplies three things:
 //   1. a JSON block with id="items-data": [{id, group, prio, title, page, rec, ...}]
 //   2. a JSON block with id="embedded-state": {"decisions":{}}
-//   3. card(item, decision) -> HTML string for one <article class="review-card" id="…" data-decision="…">
+//   3. card(item, decision, note) -> HTML for one <article class="review-card" id="…" data-decision="…">
 //      containing `input[type=radio][name=decision-<id>]` (one per state) and
-//      `textarea[data-field="note"]`.
+//      `textarea[data-field="note"]` or ReviewAmendment.fields(item, note) within [data-item-form].
 (function (global) {
   var STATES = {
     pending: "待审",
@@ -37,6 +37,7 @@
       states: STATES,
       mounts: {},
       card: null,
+      amendment: null,
       paper: "",
       exportName: "review-decisions.json",
       downloadName: "review-approved.html",
@@ -57,6 +58,7 @@
     o.ids = Object.assign({}, defaults.ids, (opts && opts.ids) || {});
 
     var items = o.itemsNode || JSON.parse(document.querySelector(o.items).textContent);
+    var itemsById = new Map(items.map(function (item) { return [item.id, item]; }));
     var embeddedNode = document.querySelector(o.embedded);
     var embedded = embeddedNode ? JSON.parse(embeddedNode.textContent || "{}") : {};
     var state = embedded.decisions || {};
@@ -89,7 +91,7 @@
           return i.group === group;
         })
         .map(function (i) {
-          return o.card(i, decisionOf(i.id));
+          return o.card(i, decisionOf(i.id), (state[i.id] || {}).note);
         })
         .join("");
     }
@@ -101,6 +103,7 @@
       node.classList.toggle("is-done", decisionOf(id) !== "pending");
       var status = node.querySelector("[data-item-status]");
       if (status) status.textContent = labelOf(decisionOf(id));
+      o.amendment?.paint(node, itemsById.get(id), state[id] || {});
     }
 
     function doneCount() {
@@ -139,7 +142,7 @@
             );
           })
           .join("\n") +
-        "\n"
+        "\n" + (o.amendment?.markdown(items, state) || "")
       );
     }
 
@@ -159,13 +162,26 @@
       }
       var summary = el(o.ids.summary);
       if (summary) summary.textContent = summaryMd();
+      var only = el(o.ids.onlyPending)?.checked;
+      items.forEach(function (item) {
+        var node = cardEl(item.id);
+        if (node) node.hidden = !!only && decisionOf(item.id) !== "pending";
+      });
     }
 
     document.addEventListener("change", function (e) {
       var t = e.target;
+      if (o.amendment && t?.matches("select[data-amend-patch]")) {
+        var editorForm = t.closest("[data-item-form]");
+        if (editorForm) paint(editorForm.getAttribute("data-item-form"));
+        return;
+      }
       if (!t || t.type !== "radio" || !t.name || t.name.indexOf("decision-") !== 0) return;
       var id = t.name.slice("decision-".length);
       state[id] = Object.assign({}, state[id] || {}, { decision: t.value });
+      var pendingBox = el(o.ids.onlyPending);
+      if (t.value === "amend" && pendingBox && cardEl(id)?.querySelector("[data-amend-editor]"))
+        pendingBox.checked = false;
       paint(id);
       persist();
       refresh();
@@ -173,11 +189,18 @@
 
     document.addEventListener("input", function (e) {
       var t = e.target;
-      if (!t || t.getAttribute("data-field") !== "note") return;
+      var field = t?.getAttribute("data-field");
+      if (field !== "note" && field !== "adjusted") return;
       var form = t.closest("[data-item-form]");
       if (!form) return;
       var id = form.getAttribute("data-item-form");
-      state[id] = Object.assign({}, state[id] || {}, { note: t.value });
+      if (field === "adjusted") {
+        if (!o.amendment || decisionOf(id) !== "amend") return;
+        state[id] = o.amendment.update(cardEl(id), itemsById.get(id), state[id], t.value);
+        paint(id);
+      } else {
+        state[id] = Object.assign({}, state[id] || {}, { note: t.value });
+      }
       persist();
       refresh();
     });
@@ -202,13 +225,7 @@
 
     var pendingBox = el(o.ids.onlyPending);
     if (pendingBox)
-      pendingBox.addEventListener("change", function (e) {
-        var only = e.target.checked;
-        items.forEach(function (i) {
-          var node = cardEl(i.id);
-          if (node) node.hidden = only && decisionOf(i.id) !== "pending";
-        });
-      });
+      pendingBox.addEventListener("change", refresh);
 
     var copyBtn = el(o.ids.copyMd);
     if (copyBtn)
@@ -250,6 +267,7 @@
                   title: i.title,
                   decision: decisionOf(i.id),
                   note: (state[i.id] || {}).note || "",
+                  adjustments: o.amendment?.changes(i, state[i.id] || {}),
                 };
               }),
             },
@@ -262,6 +280,11 @@
 
     function documentWithState() {
       var clone = document.documentElement.cloneNode(true);
+      if (o.amendment) {
+        Object.values(o.mounts).forEach(function (selector) {
+          clone.querySelector(selector)?.replaceChildren();
+        });
+      }
       var node = clone.querySelector(o.embedded);
       if (node)
         node.textContent = JSON.stringify({ decisions: state, savedAt: new Date().toISOString() }).replace(/</g, "\\u003c");
@@ -301,7 +324,8 @@
     var resetBtn = el(o.ids.resetAll);
     if (resetBtn)
       resetBtn.addEventListener("click", function () {
-        if (!confirm("清空全部 " + items.length + " 项的决定与备注？")) return;
+        var details = o.amendment ? "决定、调整稿与备注" : "决定与备注";
+        if (!confirm("清空全部 " + items.length + " 项的" + details + "？")) return;
         state = {};
         persist();
         items.forEach(function (i) {

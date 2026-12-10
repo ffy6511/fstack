@@ -1,0 +1,26 @@
+.diff-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .85rem; color: #475569; font-size: .8125rem; }
+.diff-legend > span { border-radius: .3rem; padding: .2rem .45rem; }
+.diff-legend b { margin-right: .15rem; font-family: ui-monospace, monospace; }
+.text-diff { overflow-x: auto; border: 1px solid #d0d7de; border-radius: .45rem; background: #fff; }
+.text-diff:focus-visible { outline: 2px solid #002fa7; outline-offset: 2px; }
+.text-diff .diff-grid { min-width: 0; margin: 0; }
+.text-diff .diff-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.text-diff .diff-row > :nth-child(2) { border-left: 1px solid #d0d7de; }
+.text-diff .diff-row + .diff-row { border-top: 1px solid #d8dee4; }
+.text-diff .diff-header { background: #f6f8fa; color: #475569; font-size: .75rem; }
+.text-diff .diff-header > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; padding: .48rem .7rem; }
+.text-diff .diff-header strong { color: #1f2328; font-size: .8125rem; }
+.text-diff .diff-cell { display: grid; grid-template-columns: 2.4rem 1.25rem minmax(0, 1fr); }
+.text-diff :is(.diff-gutter, .diff-sign) { padding-top: .65rem; font-family: "Maple Mono CN", ui-monospace, monospace; font-size: .75rem; line-height: 1.75; user-select: none; }
+.text-diff .diff-gutter { padding-inline: .3rem; text-align: right; color: #57606a; background: rgb(175 184 193 / 0.12); }
+.text-diff .diff-sign { text-align: center; font-weight: 600; }
+.text-diff .diff-cell pre { min-width: 0; margin: 0; padding: .58rem .7rem .58rem 0; color: #1f2328; font-size: .875rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.text-diff .diff-cell code { font-family: "Maple Mono CN", "Maple Mono", "Maple Mono NF", ui-monospace, monospace !important; }
+:is(.text-diff, .diff-legend) .diff-removed { color: #82071e; background: #ffebe9; }
+:is(.text-diff, .diff-legend) .diff-added { color: #116329; background: #e6ffec; }
+.text-diff .diff-removed mark { color: #82071e; background: #ffbdc5; border-radius: .15rem; }
+.text-diff .diff-added mark { color: #0f5323; background: #acf2bd; border-radius: .15rem; }
+.text-diff .diff-empty { min-height: 1.8rem; background: #f6f8fa; }
+.text-diff .diff-ellipsis { color: #6e7781; }
+@media (max-width: 640px) { .text-diff .diff-grid { min-width: 33rem; } }
+@media print { .text-diff mark { print-color-adjust: exact; } }
