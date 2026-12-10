@@ -1,9 +1,18 @@
 # Draft PR against the source branch
 
-Push from the **worktree**, not the primary checkout.
+Push from the **worktree**, not the primary checkout, using an explicit destination ref (never bare `git push`):
 
 ```bash
-git push -u "$UPSTREAM" "$BRANCH"
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)
+case "$upstream" in
+  ""|"$UPSTREAM/$BRANCH") ;;
+  *)
+    echo "refusing to push: upstream is '$upstream', not '$UPSTREAM/$BRANCH'" >&2
+    exit 1
+    ;;
+esac
+git push -u "$UPSTREAM" "HEAD:refs/heads/$BRANCH"
+test "$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}')" = "$UPSTREAM/$BRANCH"
 gh pr create --repo OWNER/REPO --draft --base "$BASE" --head "$BRANCH" \
   --title "<title>" \
   --body-file -

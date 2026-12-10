@@ -43,7 +43,7 @@ If the user named concrete work, that is the whole scope. Do not add unrelated i
 ## Defaults
 
 - **Base:** the branch the user named; else the primary clone's current branch. Start from `$UPSTREAM/$BASE` after fetch when that ref exists — do not fold local-only commits or uncommitted dirt into the nightly PR.
-- **Isolation:** always `git worktree add` + new branch. Never commit on the caller's dirty primary tree.
+- **Isolation:** always `git worktree add --no-track` + new branch. The nightly branch must not track `$BASE`. Never commit on the caller's dirty primary tree. Never bare-`git push`.
 - **Branch:** `feat/nightly-<slug>` — slug from the named theme, else `<base>-<YYYYMMDD>`. ASCII kebab, ≤40 chars. Collision → append `-2`.
 - **PR:** `--draft`, `--base <source-branch>`, head = the nightly branch. Do not merge, tag, rebase-onto-base, or force-push.
 - **Reply language:** match the user. PR title/body: match recent PRs to that base (see [references/pr.md](references/pr.md)).
@@ -85,12 +85,22 @@ Worktree path is a **sibling** of the repo root, never inside it:
 ROOT=$(git rev-parse --show-toplevel)
 PARENT=$(dirname "$ROOT")
 NAME=$(basename "$ROOT")
-git worktree add -b "$BRANCH" "$PARENT/${NAME}-wt-nightly-${SLUG}" "$START_REF"
+git worktree add --no-track -b "$BRANCH" "$PARENT/${NAME}-wt-nightly-${SLUG}" "$START_REF"
 ```
 
 `$START_REF` is `$UPSTREAM/$BASE` when fetched, else the local base HEAD.
 
 If that path exists, stop and reuse or pick a new slug — do not clobber.
+
+Verify the nightly branch has **no** upstream before committing or pushing (`git worktree add -b` against a remote-tracking `$START_REF` sets upstream to `$BASE` unless `--no-track` is passed):
+
+```bash
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)
+if [ -n "$upstream" ]; then
+  git branch --unset-upstream
+fi
+test -z "$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
+```
 
 All later commands run with cwd = that worktree.
 
@@ -133,7 +143,7 @@ Failing CI-equivalent → fix in the worktree, do not open the PR.
 
 ### 8. Draft PR + report
 
-Read [references/pr.md](references/pr.md). Push the nightly branch, open `--draft` against `BASE`, reply with the PR URL and a change summary in the user's language.
+Read [references/pr.md](references/pr.md). Push with an explicit refspec (`git push -u "$UPSTREAM" "HEAD:refs/heads/$BRANCH"` — never bare `git push`), open `--draft` against `BASE`, reply with the PR URL and a change summary in the user's language.
 
 Do not merge. Do not delete the worktree unless the user asks.
 
@@ -143,6 +153,7 @@ Do not merge. Do not delete the worktree unless the user asks.
 - No host-absolute paths in tracked docs.
 - PASS / product verdicts stay whatever the target repo already owns.
 - Do not push from the user's primary dirty checkout.
+- The nightly branch must not track `$UPSTREAM/$BASE`. After worktree creation, `@{upstream}` must be empty; push only with explicit `HEAD:refs/heads/$BRANCH` (never bare `git push`).
 - Do not take irreversible, credential, or product-security semantic work without the user asking.
 - Do not claim evidence grades, full-suite green, or "done" for paths the repo's CI skipped.
 - Public/reader docs must not use GitHub issue numbers if the target repo forbids that.
