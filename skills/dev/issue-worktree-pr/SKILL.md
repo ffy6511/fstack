@@ -2,21 +2,22 @@
 name: issue-worktree-pr
 description: >
   Deliver a GitHub issue or an oral goal from a clean $BASE (user-named
-  branch else main) via a new branch
-  and git worktree: phase commits, optional trim, subagent acceptance, local
-  CI-equivalent, a close footer on the last commit when delivering an issue,
-  then a draft PR into $BASE (English). Invoke with
-  /issue-worktree-pr or $issue-worktree-pr. Manual only — do not auto-run on
-  generic "implement this", "open a PR", or "work on #N" requests. Do not
-  implement on a dirty primary checkout. Do not merge the PR.
+  branch else main) via a new branch and git worktree: phase commits,
+  optional trim, subagent acceptance, local CI-equivalent, and a close
+  footer on the last commit when delivering an issue. Stop on the local
+  branch. Do not push or open a PR unless the user explicitly asks.
+  Invoke with /issue-worktree-pr or $issue-worktree-pr. Manual only — do
+  not auto-run on generic "implement this", "open a PR", or "work on #N"
+  requests. Do not implement on a dirty primary checkout. Do not merge.
 disable-model-invocation: true
 ---
 
 # Issue worktree PR
 
-Turn **one** issue or oral goal into a **draft PR** against `$BASE`, on an
-isolated worktree. The originating chat is not the spec — the issue (or the
-user's written goal) is.
+Turn **one** issue or oral goal into commits on a new branch in an isolated
+worktree, cut from `$BASE`. Stop on that local branch. Push, or open a draft
+PR, only when the user explicitly asks. The originating chat is not the
+spec — the issue (or the user's written goal) is.
 
 Do **not** start this pipeline unless the user asked to deliver / implement.
 
@@ -34,9 +35,15 @@ Companion skills (read when that step runs; do not copy their rules here):
 - Isolation: **always** `git worktree add --no-track` + new branch from `$UPSTREAM/$BASE`. The new branch must not track `$BASE`. Never commit on the caller's dirty primary tree. Never bare-`git push`.
 - Branch prefix from issue **kind**: `feat/` · `fix/` (Bug/Fix) · `docs/` ·
   `chore/`. Default `feat/` if unclear.
-- PR: `--draft`, `--base "$BASE"`, **English** title and body. `gh pr create --draft --base "$BASE"` (same as nightly-hardening). `Closes #N` only
-  when delivering a numbered issue — in the PR body **and** as a footer on the
-  branch's **last commit** (step 7).
+- Publish: **local only**. Do not `git push` and do not `gh pr create` unless
+  the user explicitly asked, in this turn or a follow-up, to push or to open
+  a PR. Invoking this skill is not that ask. "Deliver", "implement", and
+  "work on #N" are not that ask either. Push and a PR are separate: a push
+  request does not open a PR, and a PR request includes the push in step 9.
+- When a PR is requested: `--draft`, `--base "$BASE"`, **English** title and
+  body. `Closes #N` only when delivering a numbered issue — in the PR body
+  **and** as a footer on the branch's **last commit** (step 7, written
+  locally before any push).
 - Do not merge, tag, rebase-onto-base, or force-push.
 
 ## Workflow
@@ -143,30 +150,33 @@ Ask it to return: pass/fail per acceptance item, blocking vs follow-up
 findings, scope creep. It must **not** edit.
 
 Executor: fix **blocking** items, phase-commit, re-check at most **twice**.
-Cheap follow-ups optional; otherwise name them in the PR, do not claim done.
+Cheap follow-ups optional; otherwise name them in the reply (and in the PR
+body if one is opened). Do not claim done.
 
 Skip only if the user said so, or the change is docs-only with no code path.
 
 ### 6. CI-equivalent + docs
 
-Before opening the PR, run what **this repo** documents for push / PR
-(path-filtered jobs in `.github/workflows/` or `AGENTS.md`). Do not invent
+Before calling the branch done, run what **this repo** documents for push /
+PR (path-filtered jobs in `.github/workflows/` or `AGENTS.md`). Do not invent
 a full matrix. Do not skip because "only docs" unless the workflow files
-agree.
+agree. Run this even when not publishing, so a later push is not the first
+time the gate runs.
 
 Docs that belong with the behavior stay in that phase's commit (or an
 immediate `docs` commit). Public/reader docs must not use GitHub issue
 numbers if the target repo forbids that.
 
-Failing CI-equivalent → fix in the worktree, do not open the PR.
+Failing CI-equivalent → fix in the worktree. Do not report the branch done,
+and do not publish.
 
 ### 7. Close marker on the last commit (numbered issue only)
 
 GitHub reads closing keywords from **commit messages** when the commit lands
 on the default branch (rebase-merge, fast-forward, or a direct push). The PR
 body alone only closes on merge-commit / squash. So for a numbered issue, the
-**last** commit of the branch must carry a closing footer before the push in
-step 8:
+**last** commit of the branch must carry a closing footer while the branch is
+still local, before any later push:
 
 ```
 fix(parser): reject empty tool name
@@ -192,7 +202,7 @@ git log -1 --format=%B        # must end with "Closes #<N>"
 git rev-list -1 HEAD          # changed: amend rewrote the tip
 ```
 
-Also scan the whole branch before pushing — a stray closing keyword anywhere
+Also scan the whole branch before finishing — a stray closing keyword anywhere
 will auto-close that issue once the commits land on `$BASE`:
 
 ```bash
@@ -203,7 +213,7 @@ git log --format=%B "$UPSTREAM/$BASE"..HEAD \
 
 Empty output is the expected result. Anything printed closes a different issue
 — confirm it is intended (a genuine cross-reference) or fix it by amending
-before the push. Do not push with an unintended close marker.
+before the branch is finished. Do not publish with an unintended close marker.
 
 Rules:
 
@@ -212,13 +222,24 @@ Rules:
 - Append, never replace: keep the original subject and body, add one blank
   line, then the footer. A message that already closes a **different** issue
   is handled by the check above, not by stacking a second footer on top.
-- Amend **before** the push. If the tip is already pushed, do not amend and do
+- Amend **before** any push. If the tip is already pushed, do not amend and do
   not force-push — report the added footer as a follow-up instead.
-- Oral goals: skip this step entirely; no `Closes` in the commit or the PR.
-- The PR body still carries `Closes #N` (step 8), so the merge-commit and
-  squash paths close the issue too.
+- Oral goals: skip this step entirely; no `Closes` in the commit or a later PR.
+- If a PR is opened later (step 9), its body still carries `Closes #N`, so the
+  merge-commit and squash paths close the issue too.
 
-### 8. Draft PR
+### 8. Stop locally (default)
+
+Do not push. Do not run `gh pr create`. Leave `@{upstream}` empty.
+
+Reply with the worktree path, branch name, commit subjects versus
+`$UPSTREAM/$BASE`, the CI-equivalent result, and that the branch is local
+only.
+
+### 9. Push and draft PR (only when asked)
+
+Skip this step unless the user explicitly asked to push or to open a PR.
+Pushing and opening a PR are separate requests.
 
 Push with an explicit destination ref. A bare `git push`, or `git push "$UPSTREAM"`, follows `branch.$BRANCH.merge` and will update `$BASE` when that config is wrong.
 
@@ -233,6 +254,14 @@ case "$upstream" in
 esac
 git push -u "$UPSTREAM" "HEAD:refs/heads/$BRANCH"
 test "$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}')" = "$UPSTREAM/$BRANCH"
+```
+
+If the user asked only to push, stop after the push and report the branch.
+Do not open a PR.
+
+If the user asked for a PR, open a draft after that push:
+
+```bash
 gh pr create --repo OWNER/REPO --draft --base "$BASE" --head "$BRANCH" \
   --title "<type>(<scope>): <english subject>" \
   --body-file -
@@ -254,7 +283,8 @@ Body (English):
 Closes #<N>
 ```
 
-Omit `Closes` for oral goals. Reply with the PR URL. Do not merge.
+Omit `Closes` for oral goals. Reply with the PR URL when a PR was opened,
+otherwise the remote branch. Do not merge.
 
 ## Guardrails
 
@@ -264,5 +294,5 @@ Omit `Closes` for oral goals. Reply with the PR URL. Do not merge.
 - PASS / product verdicts stay whatever the target repo already owns.
 - Do not push from the user's primary dirty checkout.
 - Do not delete the worktree unless the user asks.
-- The delivery branch must not track `$UPSTREAM/$BASE`. `git worktree add -b` against a remote-tracking start point tracks that start point unless `--no-track` is passed. After create, `@{upstream}` must be empty. After the step-8 push, it must be `$UPSTREAM/$BRANCH`. A bare `git push` is forbidden for the whole pipeline.
-- A numbered issue's close marker lives on the branch tip as a `<keyword> #N` footer, added by amend before the push (step 7). Only the tip; never rewrite pushed commits to add it.
+- The delivery branch must not track `$UPSTREAM/$BASE`. `git worktree add -b` against a remote-tracking start point tracks that start point unless `--no-track` is passed. After create, and until a requested push, `@{upstream}` must be empty. After the step-9 push, it must be `$UPSTREAM/$BRANCH`. A bare `git push` is forbidden for the whole pipeline. No push and no PR unless the user explicitly asked.
+- A numbered issue's close marker lives on the branch tip as a `<keyword> #N` footer, added by amend while the tip is still local (step 7). Only the tip; never rewrite pushed commits to add it.
