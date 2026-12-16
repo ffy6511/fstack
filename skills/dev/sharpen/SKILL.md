@@ -22,4 +22,6 @@ I want a deeper version of this task, not a bigger one. Before rewriting it, do 
 
 Then rewrite my prompt to ask for exactly that.
 
+Keep the rewritten prompt strict on desired outcomes, raw materials, and external verification, but avoid over-specifying internal implementation parameters or mechanics when the model can derive them (avoid the "curse of knowledge" that blocks better solutions). For multi-step or open-ended builds, ask for an early inspectable slice or preview before full execution.
+
 Have the rewritten prompt ask the agent to prototype any choice an experiment can settle and recommend an option based on what it observed. Leave product or preference choices that no experiment can settle for me to make.
