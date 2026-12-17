@@ -1,100 +1,68 @@
-# Style — tokens, layout, TOC, code
+# Style — Editorial Print Tokens, 3 Theme Presets, Typography & Layout
 
-Copy [../assets/scaffold.html](../assets/scaffold.html) and keep these decisions. Do not restyle from scratch.
+Adopted from Agentero's `paper-html-explainer` design system + Agentero's `tweakcn-themes.json` presets (`minimal`, `claude`, `nature`). Copy [../assets/scaffold.html](../assets/scaffold.html) and keep these decisions intact.
 
-## Tokens
+## Core Design Principles
 
-| Role | Value |
-| --- | --- |
-| Page | `bg-stone-50 text-slate-900` |
-| Accent (IKB) | `#002FA7` · dark-bg lift `#5B7BFF` · ink `#071033` |
-| Deep fill | solid `#0f172a` (`.deep`) — no gradient |
-| Leak | `#dc2626` |
-| Warn | amber-50 / amber-200 |
-| Serif (h1/h2/h3) | Iowan Old Style, Palatino, Georgia |
-| Sans (body) | Inter from Google Fonts |
-| Mono (code + chrome labels) | `"Maple Mono CN", "Maple Mono", "Maple Mono NF", ui-monospace, monospace` |
-| Label | `font-mono text-xs uppercase tracking-wider text-slate-500` — English/digits only if the line is all-caps |
+- **Open paper, hairline hierarchy**: Content rests directly on `--paper` separated by `1px` hairlines (`--hair` inside sections, `1px solid var(--ink)` between top-level `<section>` blocks). Avoid boxed-card clutter, drop-shadow walls, and gradients.
+- **Typographic contrast**:
+  - `--serif`: `"Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif CJK SC", serif` — heavy display `<h1>` / `<h2>`, italic section indices (`h2 i`), `.pe-tldr p`, `.pe-kpi-grid strong`.
+  - `--sans`: `-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif` — clean body prose (`16px/1.85`, section lede `17px/1.95`).
+  - `--math`: `"Times New Roman", "Songti SC", serif` — offline book-style math and notation symbols.
+  - `--mono`: `"Maple Mono CN", "Maple Mono", "Maple Mono NF", "SFMono-Regular", Menlo, Consolas, monospace` — code blocks, indices, badges, tabular metrics.
+- **OKLCH contrast-clamped accent**: Every theme derives `--brand-color`, `--emphasis`, and `--wash` from `--primary` (`min(l, .53)` in light mode, `max(l, .76)` in dark mode), ensuring accent links, italic numerals, and callouts stay legible across all 6 preset × mode combinations.
 
-Tailwind extend: `colors.ikb` + the three `fontFamily` keys. Body: `antialiased`.
+## Three Switchable Theme Presets (`data-preset` × `data-theme`)
 
-## Layout
+Users switch presets live via `.preset-group` (`[data-preset-btn]`) and light/dark via `#theme` in the sticky topbar. Choice persists in guarded `localStorage` (`ed-preset-v1`, `ed-theme-v1`), while still honoring `agentero:theme` postMessage sync when embedded inside Agentero.
+
+| Preset | Mode | `--paper` | `--ink` | `--brand` / `--primary` | Feel |
+| --- | --- | --- | --- | --- | --- |
+| **`minimal`** (default) | Light | `#fcfcfb` | `#202229` | `oklch(0.62 0.19 259.81)` | Agentero editorial print + cobalt blue |
+| **`minimal`** | Dark | `#1a1b1e` | `#f3f3f6` | `oklch(0.707 0.165 254.624)` | Calm graphite dark + luminous cobalt |
+| **`claude`** | Light | `oklch(0.98 0.01 95.10)` | `oklch(0.24 0.02 95.72)` | `oklch(0.62 0.14 39.04)` | Warm parchment + Anthropic terracotta |
+| **`claude`** | Dark | `oklch(0.24 0.005 106.64)` | `oklch(0.92 0.01 93.01)` | `oklch(0.67 0.13 38.76)` | Warm charcoal + terracotta highlight |
+| **`nature`** | Light | `oklch(0.97 0.01 80.72)` | `oklch(0.26 0.03 30.20)` | `oklch(0.52 0.13 144.17)` | Soft botanical paper + forest green |
+| **`nature`** | Dark | `oklch(0.24 0.025 150.77)` | `oklch(0.94 0.01 72.66)` | `oklch(0.67 0.16 144.21)` | Deep pine slate + luminous sage green |
+
+Shared restrained semantic tones (for callouts, equation terms, comment states, deltas):
+- `--teal` (`#267363` / dark `#85cab9`): support / solved / positive delta
+- `--gold` (`#98631b` / dark `#e7b76b`): trade-off / open comment highlight / warning
+- `--rose` (`#ac394d` / dark `#f08fa0`): limitation / leak / Sim2Real failure seam
+- `--blue` (`#406097` / dark `#9fbbea`) & `--purple` (`#77569f` / dark `#c6a3ec`): equation terms
+
+## Page Layout & Responsive Shell
 
 ```
-body
-  main.mx-auto.max-w-5xl.px-6.py-12.space-y-16     ← article, always centered
-  aside.fixed.right-0.hidden.2xl:block             ← TOC, viewport edge
+header.pe-topbar (sticky, 62px)
+  brand | product title | [Minimal · Claude · Nature] | [评论 N] | [目录 <=1020px] | [☾/☀]
+  #progress (2px reading bar)
+
+div.layout.pe-layout (width: min(1180px, 92%), 2-col grid)
+  aside.rail.pe-toc (206px sticky left rail, collapses to <dialog id="directory"> <= 1020px)
+  main.pe-main (minmax(0, 880px), container-type: inline-size)
+
+aside.ed-drawer (right-side slide-over comment thread drawer, fixed, does not shift main)
 ```
 
-- `main` width cap `max-w-5xl`. Do not wrap `main` + `aside` in a centering flex/grid.
-- Sections: `space-y-10` (or `space-y-6` for short ones). Section number: `font-mono text-xs uppercase tracking-widest text-ikb`.
-- `html lang` matches the page language (`zh-CN` / `en`).
-- Header: product line (mono, slate-500) · serif title · one-line lede · date · optional legend chips · **in-header TOC** with `2xl:hidden` (fallback when the rail is off). Both TOCs list the same top-level ids.
-- Cards: `rounded-lg border border-slate-200 bg-white`. Emphasis: `border-2 border-slate-900`. Deep: dark fill + stone-50 text.
-- Duo compare: two columns; the one you are teaching gets `border-2 border-slate-900`.
-- Dense grids: 2–3 columns for anything with a sentence of text. A 5–6 cell strip is for **labels only** (one line). Never five paragraph-cards in one row.
-- `[id] { scroll-margin-top: 1.25rem }` · `html { scroll-behavior: smooth }`.
+- Container queries (`@container (max-width: 680px)` and `525px`) make every component adapt cleanly in split-pane viewers (e.g. Agentero Dockview) as well as narrow browser windows.
+- Sticky left rail highlights both the active `<section id>` and active child `<article id>`, expanding `.sub` links only for the active section (`.current`).
 
-## Page spine (explainer)
+## Page Spine (Explainer)
 
-1. **Header** — kicker / title / lede. No second introduction.
-2. **Opening map** — one figure that names the whole, then 2–4 one-line role cards (owner / not-owner / red line).
-3. **Numbered sections** (`01` `02` `03`) — each: one lede → visual → real code or table. Distinguish colliding terms the first time they appear.
-4. **Close** — three takeaway cards, then a one-sentence close in the same page ink (no fill, no gradient), then a mono sources line (`事实来源：path · path`). No issue numbers.
+1. **Overview (`#sec-overview`)** — `.pe-hero` (eyebrow / serif H1 / lead / meta + jump links) → `.pe-tldr` → `.pe-triad` (3-col Problem/Idea/Result) or `.pe-kpi-grid` → optional opening architecture diagram.
+2. **Numbered Sections (`02`, `03`, …)** — each `<section id="sec-...">` starts with `<h2><i>02</i>Section Title</h2>` + concise 2–3 sentence lede → visual (diagram, comparison, pipeline, stepper, equation, booktabs table, or bars) → concrete takeaways / `<details class="pe-details">` for heavy material.
+3. **Closing Section** — critique or key decisions (`.pe-critique-grid` / `.compare`), optional `.pe-bib-card`, one-sentence editorial synthesis, and footer sources line (`footer.line`).
 
-## Right TOC
-
-Show at `2xl` only (`~1536px`) so it sits in leftover margin and never overlaps `max-w-5xl`.
+## Code Blocks
 
 ```html
-<aside class="pointer-events-none fixed inset-y-0 right-0 z-20 hidden w-56 pr-6 pt-12 2xl:block">
-  <nav class="toc-rail pointer-events-auto sticky top-8 ml-auto w-44 text-[13px]" aria-label="本页目录">
-    <p class="mb-3 font-mono text-[11px] uppercase tracking-widest text-slate-400">本页</p>
-    <a href="#sec-a">01 · …</a>
-    <div class="toc-sub">
-      <a href="#sec-a-sub">…</a>
-    </div>
-    <a href="#sec-b">02 · …</a>
-  </nav>
-</aside>
-```
-
-Rules:
-
-- Every TOC `href` has a matching `id` on a heading or section wrapper.
-- Top-level = `h2` sections. Sub = important `h3` / visual blocks only (≤4 per section).
-- Active = last intersecting target (`rootMargin: -12% 0px -72% 0px`).
-- Rail CSS + observer: keep the copies in the scaffold. Do not restyle the left bar.
-
-## Code
-
-```html
-<figure class="overflow-hidden rounded-lg border border-slate-200 bg-slate-900">
-  <figcaption class="border-b border-slate-700 px-4 py-2 font-mono text-[11px] uppercase tracking-wider text-slate-400">
-    path/to/file.py · why this snippet
-  </figcaption>
-  <pre class="overflow-x-auto p-4"><code class="language-python">…</code></pre>
+<figure class="code-block">
+  <figcaption>path/to/file.py · why this snippet matters</figcaption>
+  <pre><code class="language-python">…</code></pre>
 </figure>
 ```
 
-- Languages: `python` / `yaml` / `bash` (load those highlight.js packs; add more only if the page needs them). CLI samples are `language-bash` too, even inside a numbered “how to use” list.
-- Highlight: `pre code[class*='language-']` only. Skip `pre.mermaid` and the inline marks in `.text-diff`.
-- Mermaid click-to-zoom: keep the lightbox CSS/JS from the scaffold. See [diagrams.md](diagrams.md).
-- Real files only. Figcaption = `repo/relative/path · why this snippet`. Truncate with `...`; escape `<` `>` as `&lt;` `&gt;`.
-- Pair related snippets in `lg:grid-cols-2`. A long function stays full width.
-- Inline `code` also uses the Maple stack (scaffold `code, pre, .hljs` rule).
-- Highlight colors stay on the IKB/slate dark pane (scaffold `.hljs-*`). Do not keep github-dark’s default green-on-black clash.
-
-## Type scale (article)
-
-| Element | Class |
-| --- | --- |
-| h1 | `font-serif text-4xl leading-tight tracking-tight` |
-| h2 | `font-serif text-3xl` (or `text-2xl` for the opening map) |
-| h3 | `font-serif text-xl` |
-| Body | `text-slate-700 leading-relaxed` · `max-w-3xl` on long paragraphs |
-| Figcaption / chrome | Maple, 11px, uppercase tracking |
-
-## Colour use
-
-One accent (IKB) + red leak + amber warn. No extra brand palette. No gradient fills. No dark hero / closing splash.
+- Always use real source snippets; escape `<` and `>` as `&lt;` and `&gt;`.
+- Highlight.js targets only `pre code[class*='language-']` outside `.text-diff` and `.mermaid`.
+- Inline `<code>` inherits `--mono` (`Maple Mono CN`).
