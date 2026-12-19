@@ -49,13 +49,46 @@ def apply_edit(data, edit):
     at = string(edit, "at")
     threads = data["threads"]
     deleted = data.setdefault("deletedIds", [])
-    if tid in deleted:
-        return
     thread = next((t for t in threads if t["id"] == tid), None)
-    if action == "delete":
+    if action == "restore":
+        if tid not in deleted or thread:
+            return
+        thread = edit["thread"]
+        if (thread["id"] != tid or thread["status"] not in ("highlight", "open", "solved")
+                or thread["anchor"]["type"] not in ("page", "text")
+                or not isinstance(thread["replies"], list)):
+            raise ValueError("Invalid annotation")
+        deleted.remove(tid)
+        threads.insert(max(0, edit["index"]), thread)
+    elif tid in deleted:
+        return
+    elif action == "delete":
         deleted.append(tid)
         if thread:
             threads.remove(thread)
+    elif action == "removeReply" and thread:
+        reply_id = string(edit, "replyId")
+        remaining = [reply for reply in thread["replies"] if reply["id"] != reply_id]
+        if not remaining:
+            if not thread.get("color"):
+                raise ValueError("Cannot remove initial comment")
+            thread["status"] = "highlight"
+        thread["replies"] = remaining
+    elif action == "highlight" and edit["color"] is None:
+        if not thread or not thread["replies"]:
+            raise ValueError("Expected a comment with a color")
+        thread.pop("color", None)
+    elif action == "highlight":
+        color = string(edit, "color")
+        if color not in ("yellow", "green", "blue", "pink", "purple"):
+            raise ValueError("Invalid highlight color")
+        if not thread:
+            anchor = edit["anchor"]
+            if anchor["type"] != "text" or not string(anchor, "quote").strip():
+                raise ValueError("Invalid highlight anchor")
+            thread = dict(id=tid, status="highlight", anchor=anchor, replies=[], solvedBy=None, solvedAt=None)
+            threads.insert(0, thread)
+        thread["color"] = color
     elif action in ("create", "reply"):
         reply = {k: string(edit["reply"], k) for k in ("id", "text", "at", "author")}
         if action == "create":
@@ -70,10 +103,12 @@ def apply_edit(data, edit):
             raise ValueError("Unknown thread")
         if any(r["id"] == reply["id"] for r in thread["replies"]):
             return
+        if thread["status"] == "highlight":
+            thread["status"] = "open"
         thread["replies"].append(reply)
     elif action == "status" and thread and edit["status"] in ("open", "solved"):
         solved = edit["status"] == "solved"
-        thread.update(status=edit["status"], solvedAt=at if solved else None,
+        thread.update(status=edit["status"], solvedAt=(edit.get("solvedAt") or at) if solved else None,
                       solvedBy=string(edit, "author") if solved else None)
     else:
         raise ValueError("Invalid edit")

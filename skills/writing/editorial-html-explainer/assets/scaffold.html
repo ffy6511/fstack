@@ -154,7 +154,7 @@
     }
 
     /* =====================================================================
-     * 2. BASE EDITORIAL SHELL, TOPBAR, PRESET SWITCHER & LEFT RAIL TOC
+     * 2. BASE EDITORIAL SHELL, TOPBAR, PRESET SWITCHER & RIGHT SIDEBAR
      * ===================================================================== */
     * { box-sizing: border-box; }
     html { scroll-padding-top: calc(var(--bar) + 24px); scroll-behavior: smooth; }
@@ -224,12 +224,12 @@
       transform-origin: left;
       transform: scaleX(0);
     }
-    .mast, .brand, .tools, .index-btn, nav, .line, .switch, .controls, .pager, .head, .row, .eyebrow {
+    .mast, .brand, .tools, nav, .line, .switch, .controls, .pager, .head, .row, .eyebrow {
       display: flex;
       align-items: center;
     }
     .mast, .head, .line { justify-content: space-between; gap: 16px; }
-    .mast, .layout { width: min(1180px, 92%); margin: auto; padding: 0; }
+    .mast { width: min(1180px, 92%); margin: auto; padding: 0; }
     .mast { height: var(--bar); justify-content: flex-start; }
     .brand { gap: 9px; font: 700 20px/1 var(--serif); letter-spacing: -.6px; flex-shrink: 0; }
     .brand svg { width: 24px; color: var(--brand-color); }
@@ -242,61 +242,43 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .tools { gap: 12px; color: var(--body); margin-left: auto; flex-shrink: 0; }
-    .index-btn { gap: 6px; font-size: 13px; }
-    #index-open { display: none; }
+    .tools { gap: 4px; color: var(--body); margin-left: auto; flex-shrink: 0; }
+    .tools .icon[aria-expanded="true"] { color: var(--emphasis); background: var(--wash); }
     [data-theme="dark"] .moon, [data-theme="light"] .sun { display: none; }
-
-    /* Preset switcher (Minimal / Claude / Twitter) */
-    .preset-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-      padding: 3px;
-      border: 1px solid var(--hair);
-      border-radius: 999px;
-      background: var(--faint);
-    }
-    .preset-group button {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      font: 500 12px/1.3 var(--mono);
-      color: var(--muted);
-      transition: background-color .16s, color .16s;
-    }
-    .preset-group button[aria-pressed="true"] {
+    .preset-group { position: relative; }
+    #preset-toggle { color: var(--emphasis); }
+    #preset-list {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: -8px;
+      width: 148px;
+      padding: 5px;
       background: var(--paper);
-      color: var(--ink);
-      font-weight: 600;
-      box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+      border: 1px solid var(--hair);
+      border-radius: 12px;
+      box-shadow: 0 8px 28px rgb(0 0 0 / .13);
+      animation: appear .16s var(--ease);
     }
-    .preset-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      flex: none;
+    #preset-list button {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 7px;
+      font: 500 13px/1.4 var(--sans);
+      color: var(--body);
     }
+    #preset-list button:hover { background: var(--faint); }
+    #preset-list button[aria-pressed="true"] { background: var(--wash); color: var(--emphasis); }
+    #preset-list button[aria-pressed="true"]::after { content: "✓"; margin-left: auto; }
+    .preset-dot { width: 9px; height: 9px; border-radius: 50%; }
 
-    /* Two-column editorial layout + container queries */
-    .layout {
-      display: grid;
-      grid-template-columns: 206px minmax(0, 880px);
-      justify-content: space-between;
-      gap: 5%;
-    }
-    main { margin: 0; width: 100%; min-width: 0; container-type: inline-size; }
-
-    .rail {
-      position: sticky;
-      top: calc(var(--bar) + 36px);
-      height: fit-content;
-      max-height: calc(100vh - var(--bar) - 60px);
-      overflow: auto;
-      scrollbar-width: thin;
-    }
+    /* The article and footer share the space to the left of the active pane. */
+    .layout, footer.line { width: min(880px, 92%); margin-inline: auto; }
+    main { width: 100%; min-width: 0; container-type: inline-size; overflow-wrap: anywhere; }
+    .rail { padding: 0 20px 24px; }
+    .rail nav { overflow: auto; scrollbar-width: thin; }
     .railhead {
       display: flex;
       justify-content: space-between;
@@ -304,14 +286,14 @@
       width: 100%;
       font-size: 13px;
       color: var(--muted);
-      padding-bottom: 13px;
+      padding: 10px 0;
       border-bottom: 1px solid var(--hair);
       margin-bottom: 14px;
       font-weight: 600;
     }
     .railhead span { font: 12px var(--mono); }
-    nav, #links { display: block; font-size: 15px; color: var(--body); height: auto; }
-    nav a, #links a { position: relative; height: auto; display: flex; align-items: center; gap: 14px; padding: 7px 0; white-space: nowrap; }
+    nav { display: block; font-size: 15px; color: var(--body); height: auto; }
+    nav a { position: relative; height: auto; display: flex; align-items: center; gap: 14px; padding: 7px 0; overflow-wrap: anywhere; }
     nav a[aria-current] { color: var(--ink); font-weight: 600; }
     nav a[aria-current] em, nav a[aria-current]:hover, .sub a[aria-current] { color: var(--emphasis); }
     em { font: 13px var(--mono); color: var(--muted); }
@@ -391,8 +373,8 @@
 
     footer.line {
       border-top: 1px solid var(--hair);
-      width: min(1180px, 92%);
-      margin: auto;
+      flex-wrap: wrap;
+      overflow-wrap: anywhere;
       padding: 26px 0 40px;
       font-size: 13px;
       color: var(--muted);
@@ -411,7 +393,6 @@
     body:has(dialog[open]) { overflow: hidden; }
     dialog .head { font-size: 19px; margin-bottom: 16px; }
     dialog p { margin-top: 12px; font-size: 15px; }
-    #links { margin: 20px 0; }
 
     /* =====================================================================
      * 3. EDITORIAL COMPONENTS (paper-html-explainer Groups 02–06)
@@ -873,19 +854,18 @@
     /* =====================================================================
      * 5. RESPONSIVE & PRINT RULES
      * ===================================================================== */
-    @media (max-width: 1020px) {
-      .layout { display: block; width: min(92%, 860px); }
-      .rail { display: none; }
-      #index-open { display: flex; }
-      .mast { max-width: 860px; }
+    @media (max-width: 420px) {
+      .tools { gap: 0; }
+      #preset-list { right: auto; left: 0; }
     }
     @media (max-width: 720px) {
       :root { --bar: 54px; }
       .product { display: none; }
       .brand { font-size: 18px; gap: 6px; }
-      .mast, .tools { gap: 8px; }
+      .mast { gap: 6px; }
       .mast, .layout, footer.line { width: calc(100% - 32px); }
-      .preset-group button span.p-lbl { display: none; }
+      .rail { padding-inline: 10px; }
+      .railhead span, .rail nav em { display: none; }
       dialog { padding: 16px; }
     }
     @container (max-width: 680px) {
@@ -943,24 +923,27 @@
       </a>
       <span class="product">{{SHORT_TITLE}}</span>
       <div class="tools">
-        <div class="preset-group" role="group" aria-label="主题色预设">
-          <button type="button" data-preset-btn="minimal" aria-pressed="true" title="Minimal 极简蓝">
-            <span class="preset-dot" style="background:oklch(0.62 0.19 259.81)"></span><span class="p-lbl">Minimal</span>
+        <div class="preset-group">
+          <button type="button" class="icon" id="preset-toggle" title="主题" aria-label="主题" aria-expanded="false" aria-controls="preset-list">
+            <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c2.1 0 2.6-1.8 1.5-3.1-1.3-1.6-.3-3.9 1.8-3.9H18c2 0 3-1.3 3-3 0-4.4-4-8-9-8Z"/><g fill="currentColor" stroke="none"><circle cx="7" cy="12" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="13.5" cy="7" r="1.2"/><circle cx="17" cy="10" r="1.2"/></g></svg>
           </button>
-          <button type="button" data-preset-btn="claude" aria-pressed="false" title="Claude 暖陶土">
-            <span class="preset-dot" style="background:oklch(0.62 0.14 39.04)"></span><span class="p-lbl">Claude</span>
-          </button>
-          <button type="button" data-preset-btn="nature" aria-pressed="false" title="Nature 森林绿">
-            <span class="preset-dot" style="background:oklch(0.52 0.13 144.17)"></span><span class="p-lbl">Nature</span>
-          </button>
+          <div id="preset-list" role="group" aria-label="主题预设" hidden>
+            <button type="button" data-preset-btn="minimal" aria-pressed="true" title="Minimal 极简蓝">
+              <span class="preset-dot" style="background:oklch(0.62 0.19 259.81)"></span><span class="p-lbl">Minimal</span>
+            </button>
+            <button type="button" data-preset-btn="claude" aria-pressed="false" title="Claude 暖陶土">
+              <span class="preset-dot" style="background:oklch(0.62 0.14 39.04)"></span><span class="p-lbl">Claude</span>
+            </button>
+            <button type="button" data-preset-btn="nature" aria-pressed="false" title="Nature 森林绿">
+              <span class="preset-dot" style="background:oklch(0.52 0.13 144.17)"></span><span class="p-lbl">Nature</span>
+            </button>
+          </div>
         </div>
-        <button type="button" class="ed-cmt-trigger" id="comments-toggle" title="打开批注与评论栏 (选中文本可划词评论)">
-          <svg class="ico" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>评论</span>
-          <span class="ed-cmt-badge" id="comments-badge" data-zero="true">0</span>
+        <button type="button" class="icon" id="index-open" aria-controls="directory" aria-expanded="false" aria-label="目录" title="目录">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></svg>
         </button>
-        <button type="button" class="index-btn" aria-haspopup="dialog" id="index-open">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></svg>目录
+        <button type="button" class="icon" id="comments-toggle" aria-controls="annotations" aria-expanded="false" aria-label="高亮与批注" title="高亮与批注">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 3 6 6-10 10-6-6L15 3Zm-8 12-4 4 1 1h4l2-2M14 21h7"/></svg>
         </button>
         <button type="button" class="icon" id="theme" title="切换深浅模式" aria-label="切换深浅模式">
           <svg class="ico moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>
@@ -971,58 +954,53 @@
     <div id="progress" class="pe-progress-bar"></div>
   </header>
 
-  <div class="layout pe-layout">
-    <aside class="rail pe-toc">
-      <div class="railhead">目录<span>{{SECTION_COUNT}} 节</span></div>
-      <nav aria-label="目录">
-        <div>
-          <a href="#sec-overview"><em>01</em>概览</a>
-          <div class="sub">
-            <a href="#ex-tldr">核心结论</a>
-          </div>
-        </div>
-        <div><a href="#sec-2"><em>02</em>{{SECTION_2}}</a></div>
-      </nav>
-    </aside>
-
-    <main class="pe-main">
-      <section id="sec-overview" class="pe-section">
-        <div class="pe-hero">
-          <div class="eyebrow"><i>{{KICKER_ITALIC}}</i><span>{{KICKER_SUB}}</span></div>
-          <h1>{{TITLE}}</h1>
-          <p class="lead">{{LEDE}}</p>
-          <div class="meta">
-            <span>{{DATE}}</span>
-            <span>选中正文任意文字即可划词批注</span>
-            <span class="jumps"><a href="#sec-2">正文 ↓</a></span>
-          </div>
-        </div>
-        <div class="pe-tldr" id="ex-tldr">
-          <b>TL;DR</b>
-          <p>{{TLDR}}</p>
-        </div>
-      </section>
-
-      <section id="sec-2" class="pe-section">
-        <h2><i>02</i>{{SECTION_2}}</h2>
-        <p>{{PROSE}}</p>
-      </section>
-    </main>
-  </div>
-
-  <footer class="line">
-    <span>{{SOURCES_LINE}}</span>
-    <a href="#sec-overview">回到开头 ↑</a>
-  </footer>
-
-  <dialog id="directory" aria-label="目录">
-    <div class="head">
-      <strong>目录</strong>
-      <button type="button" class="icon dismiss" aria-label="关闭"><svg class="ico"><use href="#close"/></svg></button>
+  <aside class="rail pe-toc ed-drawer" id="directory" aria-label="目录" hidden>
+    <div class="railhead">目录<span>{{SECTION_COUNT}} 节</span>
+      <button type="button" class="icon" data-ed-close aria-label="关闭目录"><svg class="ico"><use href="#close"/></svg></button>
     </div>
-    <p class="small">{{SHORT_TITLE}}</p>
-    <div id="links"></div>
-  </dialog>
+    <nav aria-label="目录">
+      <div>
+        <a href="#sec-overview"><em>01</em>概览</a>
+        <div class="sub">
+          <a href="#ex-tldr">核心结论</a>
+        </div>
+      </div>
+      <div><a href="#sec-2"><em>02</em>{{SECTION_2}}</a></div>
+    </nav>
+  </aside>
+
+  <div class="pe-reading">
+    <div class="layout pe-layout">
+      <main class="pe-main">
+        <section id="sec-overview" class="pe-section">
+          <div class="pe-hero">
+            <div class="eyebrow"><i>{{KICKER_ITALIC}}</i><span>{{KICKER_SUB}}</span></div>
+            <h1>{{TITLE}}</h1>
+            <p class="lead">{{LEDE}}</p>
+            <div class="meta">
+              <span>{{DATE}}</span>
+              <span>选中文字后按 1–5 高亮，按 N 批注</span>
+              <span class="jumps"><a href="#sec-2">正文 ↓</a></span>
+            </div>
+          </div>
+          <div class="pe-tldr" id="ex-tldr">
+            <b>TL;DR</b>
+            <p>{{TLDR}}</p>
+          </div>
+        </section>
+
+        <section id="sec-2" class="pe-section">
+          <h2><i>02</i>{{SECTION_2}}</h2>
+          <p>{{PROSE}}</p>
+        </section>
+      </main>
+    </div>
+
+    <footer class="line">
+      <span>{{SOURCES_LINE}}</span>
+      <a href="#sec-overview">回到开头 ↑</a>
+    </footer>
+  </div>
 
   <dialog id="lightbox" class="pe-lightbox" aria-label="图版放大预览">
     <div class="head">
@@ -1107,8 +1085,29 @@
         applyTheme(root.dataset.theme === "light" ? "dark" : "light", true);
       });
     }
+    const presetToggle = $("#preset-toggle");
+    const presetList = $("#preset-list");
+    function showPresets(open) {
+      presetList.hidden = !open;
+      presetToggle.setAttribute("aria-expanded", String(open));
+    }
+    presetToggle.addEventListener("click", () => showPresets(presetList.hidden));
     $$("[data-preset-btn]").forEach((btn) => {
-      btn.addEventListener("click", () => applyPreset(btn.getAttribute("data-preset-btn"), true));
+      btn.addEventListener("click", () => {
+        applyPreset(btn.dataset.presetBtn, true);
+        showPresets(false);
+        presetToggle.focus({ preventScroll: true });
+      });
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".preset-group")) showPresets(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !presetList.hidden) {
+        e.preventDefault();
+        showPresets(false);
+        presetToggle.focus({ preventScroll: true });
+      }
     });
 
     // Agentero host bridge (when opened inside Agentero's sandboxed HTML preview)
@@ -1135,18 +1134,8 @@
       window.parent.postMessage({ type: "agentero:theme-request" }, "*");
     }
 
-    // 3. Native <dialog> wiring (Directory + Lightbox)
-    const nav = $("nav");
-    const linksHost = $("#links");
-    const dirDialog = $("#directory");
-    const indexOpen = $("#index-open");
-    if (nav && linksHost) {
-      linksHost.innerHTML = nav.innerHTML;
-      $$("a", linksHost).forEach((a) => {
-        a.addEventListener("click", () => dirDialog && dirDialog.close());
-      });
-    }
-    if (indexOpen && dirDialog) indexOpen.addEventListener("click", () => dirDialog.showModal());
+    // 3. Only figure previews use a modal. The TOC shares the annotation dock.
+    const nav = $("#directory nav");
     $$("dialog").forEach((d) => {
       const closeBtn = $(".dismiss", d);
       if (closeBtn) closeBtn.addEventListener("click", () => d.close());
@@ -1179,7 +1168,7 @@
       if (activeSec === s && activeArt === a) return;
       activeSec = s;
       activeArt = a;
-      $$("nav a").forEach((link) => {
+      $$("#directory nav a").forEach((link) => {
         const hash = link.hash.slice(1);
         const on = hash === s.id || (a && hash === a.id);
         if (on) link.setAttribute("aria-current", "location");
@@ -1191,6 +1180,7 @@
     }
     addEventListener("scroll", track, { passive: true });
     addEventListener("resize", track);
+    new ResizeObserver(track).observe($("main"));
     track();
 
     // 5. Scroll-reveal & stroke-ink helpers

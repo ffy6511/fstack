@@ -6,6 +6,8 @@
   "use strict";
 
   var DATA_ID = "editorial-comments-data";
+  var COLORS = ["yellow", "green", "blue", "pink", "purple"];
+  var COLOR_NAMES = ["黄", "绿", "蓝", "粉", "紫"];
   var AGENT_AUTHORS = /^(antigravity|claude|codex|gemini|gpt|agent|assistant|ai)$/i;
 
   function uid(prefix) {
@@ -137,12 +139,17 @@
     var pending = session && local && Array.isArray(local.pending) ? local.pending : [];
     var saving = false;
     var saveFailed = false;
-    var init = mergeStores(embedded, local);
+    // A cached edit can remove a reply or restore a deleted annotation.
+    // Use the exact cached view until the source document changes.
+    var init = local && local.baseUpdatedAt === embedded.updatedAt && Array.isArray(local.threads)
+      ? { state: { version: 1, threads: local.threads, deletedIds: local.deletedIds || [], updatedAt: local.updatedAt }, dirty: true }
+      : mergeStores(embedded, local);
     var state = init.state;
     var isDirty = session ? pending.length > 0 : init.dirty;
-    var activeFilter = "open";
+    var activeFilter = "all";
     var activeThreadId = null;
     var pendingAnchor = null;
+    var selectedAnchor = null;
     var fileHandle = null;
     var defaultAuthor = safeGet(authorKey()) || "User";
 
@@ -151,6 +158,12 @@
     selBar.className = "ed-sel-bar";
     selBar.hidden = true;
     selBar.innerHTML =
+      '<div class="ed-palette" role="group" aria-label="高亮颜色">' +
+        COLORS.map(function (color, i) {
+          return '<button type="button" data-ed-color="' + color + '" style="--offset:' + (4 - i) +
+            '" aria-label="' + COLOR_NAMES[i] + '色高亮" aria-keyshortcuts="' + (i + 1) + '"></button>';
+        }).join("") +
+      '</div><span class="ed-sel-sep" aria-hidden="true"></span>' +
       '<button type="button" data-ed-copy-sel title="复制选中文字 (C)">' +
       '<svg class="ico" style="width:14px;height:14px" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
       '<span data-ed-copy-sel-lbl>复制</span><kbd>C</kbd></button>' +
@@ -162,22 +175,25 @@
 
     var drawer = document.createElement("aside");
     drawer.className = "ed-drawer";
-    drawer.setAttribute("aria-label", "页面评论与批注");
+    drawer.id = "annotations";
+    drawer.hidden = true;
+    drawer.setAttribute("aria-label", "高亮与批注");
     drawer.innerHTML =
       '<div class="ed-drawer-head">' +
-        '<div class="ed-drawer-title"><strong>评论</strong><span data-ed-count>0 未解决</span></div>' +
+        '<div class="ed-drawer-title"><strong>高亮与批注</strong><span data-ed-count>0 未解决</span></div>' +
         '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
           '<button type="button" class="ed-btn" data-ed-page-comment>+ 全文评论</button>' +
-          '<button type="button" class="icon" data-ed-close aria-label="关闭评论栏">' +
+          '<button type="button" class="icon" data-ed-close aria-label="关闭高亮与批注">' +
             '<svg class="ico" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></svg>' +
           '</button>' +
         '</div>' +
       '</div>' +
       '<div class="ed-drawer-bar">' +
-        '<div class="ed-filters" role="tablist">' +
-          '<button type="button" role="tab" data-ed-filter="open" aria-pressed="true">未解决</button>' +
-          '<button type="button" role="tab" data-ed-filter="solved" aria-pressed="false">已解决</button>' +
-          '<button type="button" role="tab" data-ed-filter="all" aria-pressed="false">全部</button>' +
+        '<div class="ed-filters" role="group" aria-label="筛选批注">' +
+          '<button type="button" data-ed-filter="all" aria-pressed="true">全部</button>' +
+          '<button type="button" data-ed-filter="highlight" aria-pressed="false">高亮</button>' +
+          '<button type="button" data-ed-filter="open" aria-pressed="false">未解决</button>' +
+          '<button type="button" data-ed-filter="solved" aria-pressed="false">已解决</button>' +
         '</div>' +
         '<label class="ed-author-wrap">署名<input class="ed-author-input" type="text" data-ed-drawer-author></label>' +
       '</div>' +
@@ -210,7 +226,8 @@
     var composer = drawer.querySelector("[data-ed-composer-slot]");
 
     var triggerBtn = document.getElementById("comments-toggle");
-    var badgeEl = document.getElementById("comments-badge");
+    var directory = document.getElementById("directory");
+    var indexBtn = document.getElementById("index-open");
     var composerQuote = composer.querySelector("[data-ed-quote]");
     var composerInput = composer.querySelector("[data-ed-input]");
     var composerAuthor = composer.querySelector("[data-ed-author]");
@@ -221,6 +238,73 @@
     var syncTextEl = drawer.querySelector("[data-ed-sync-text]");
     var feedbackEl = drawer.querySelector("[data-ed-feedback]");
     var saveBtn = drawer.querySelector("[data-ed-save]");
+
+    // Both views use the same divider. Store the share, not a pixel width.
+    var divider = document.createElement("div");
+    divider.className = "ed-divider";
+    divider.tabIndex = 0;
+    divider.setAttribute("role", "separator");
+    divider.setAttribute("aria-orientation", "vertical");
+    divider.setAttribute("aria-label", "调整右栏宽度");
+    divider.title = "拖动调整右栏宽度，也可使用左右方向键";
+    document.body.appendChild(divider);
+    var ratioKey = "ed-dock-ratio-v1";
+    var ratio = Number(safeGet(ratioKey)) || null;
+    var drag = null;
+    function sizeDock(requested) {
+      var width = document.documentElement.clientWidth;
+      if (!width) return;
+      var min = Math.min(248, width * .42);
+      var max = Math.min(width * .6, width - Math.min(360, width * .46));
+      var preferred = ratio ? ratio * width : Math.min(380, width * .44);
+      var px = Math.max(min, Math.min(max, requested == null ? preferred : requested));
+      if (requested != null) ratio = px / width;
+      document.body.style.setProperty("--ed-drawer-w", px + "px");
+      divider.setAttribute("aria-valuemin", Math.round(min * 100 / width));
+      divider.setAttribute("aria-valuemax", Math.round(max * 100 / width));
+      divider.setAttribute("aria-valuenow", Math.round(px * 100 / width));
+    }
+    divider.addEventListener("pointerdown", function (e) {
+      if (drag || !e.isPrimary || e.button !== 0) return;
+      e.preventDefault();
+      hideSelBar();
+      var pane = drawer.hidden ? directory : drawer;
+      drag = { id: e.pointerId, x: e.clientX, width: pane.getBoundingClientRect().width };
+      divider.setPointerCapture(e.pointerId);
+      document.body.classList.add("ed-resizing");
+    });
+    divider.addEventListener("pointermove", function (e) {
+      if (drag && drag.id === e.pointerId) sizeDock(drag.width + drag.x - e.clientX);
+    });
+    divider.addEventListener("lostpointercapture", function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      document.body.classList.remove("ed-resizing");
+      if (ratio) safeSet(ratioKey, String(ratio));
+    });
+    divider.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      var pane = drawer.hidden ? directory : drawer;
+      sizeDock(pane.getBoundingClientRect().width + (e.key === "ArrowLeft" ? 16 : -16));
+      safeSet(ratioKey, String(ratio));
+    });
+    window.addEventListener("resize", function () {
+      if (document.body.classList.contains("ed-dock-open")) sizeDock();
+    });
+
+    function cancelDelete() {
+      var button = listEl.querySelector("[data-ed-confirm]");
+      if (!button) return false;
+      button.removeAttribute("data-ed-confirm");
+      button.textContent = "删除";
+      return true;
+    }
+    function dismissDelete(e) {
+      if (!e.target.closest("[data-ed-confirm]")) cancelDelete();
+    }
+    document.addEventListener("pointerdown", dismissDelete, true);
+    document.addEventListener("focusin", dismissDelete);
 
     composerAuthor.value = defaultAuthor;
     drawerAuthor.value = defaultAuthor;
@@ -311,6 +395,7 @@
         mark.className = "ed-hl" + (thread.id === activeThreadId ? " is-active" : "");
         mark.setAttribute("data-comment-id", thread.id);
         mark.setAttribute("data-status", thread.status || "open");
+        if (COLORS.includes(thread.color)) mark.dataset.edColor = thread.color;
         mark.setAttribute("title", "查看批注（" + (thread.replies ? thread.replies.length : 0) + " 条）");
         target.parentNode.insertBefore(mark, target);
         mark.appendChild(target);
@@ -337,11 +422,11 @@
     // original localStorage cache and never contact a server.
     function cacheChanges() {
       if (!session) {
-        safeSet(storageKey(), JSON.stringify(state));
+        safeSet(storageKey(), JSON.stringify(Object.assign({ baseUpdatedAt: embedded.updatedAt }, state)));
         return;
       }
       try {
-        if (pending.length) sessionStorage.setItem(storageKey(), JSON.stringify(Object.assign({}, state, { pending: pending })));
+        if (pending.length) sessionStorage.setItem(storageKey(), JSON.stringify(Object.assign({}, state, { pending: pending, baseUpdatedAt: embedded.updatedAt })));
         else sessionStorage.removeItem(storageKey());
       } catch (_) {}
     }
@@ -372,7 +457,7 @@
           cacheChanges();
         }
         isDirty = false;
-        feedbackEl.textContent = "评论已写入原文件，可让 Agent 直接读取。";
+        feedbackEl.textContent = "高亮与批注已写入原文件，可让 Agent 直接读取。";
       } catch (_) {
         saveFailed = true;
         feedbackEl.textContent = "请重试。若本地服务已退出，请先复制评论给 Agent。";
@@ -390,43 +475,119 @@
       if (session) flushChanges();
     }
 
+    // Record inverse operations on the affected annotation only. Replies
+    // written by other readers are independent of the local undo stack.
+    var undoStack = [], redoStack = [];
+    function applyEdit(edit, inverseStack) {
+      var id = edit.id;
+      var index = state.threads.findIndex(function (item) { return item.id === id; });
+      var thread = state.threads[index];
+      var inverse, at = nowIso();
+      if (edit.action === "delete") {
+        if (!thread) return;
+        var saved = Object.assign({}, thread);
+        delete saved._resolved;
+        inverse = { action: "restore", thread: saved, index: index };
+        state.threads.splice(index, 1);
+        state.deletedIds.push(id);
+        if (activeThreadId === id) activeThreadId = null;
+        thread = null;
+      } else if (edit.action === "restore") {
+        thread = Object.assign({}, edit.thread);
+        state.deletedIds = state.deletedIds.filter(function (key) { return key !== id; });
+        state.threads.splice(edit.index, 0, thread);
+        inverse = { action: "delete" };
+      } else if (!thread && (edit.action === "create" || edit.action === "highlight")) {
+        thread = {
+          id: id, anchor: edit.anchor, status: edit.reply ? "open" : "highlight",
+          replies: edit.reply ? [edit.reply] : [], solvedBy: null, solvedAt: null
+        };
+        if (edit.color) thread.color = edit.color;
+        state.threads.unshift(thread);
+        inverse = { action: "delete" };
+      } else if (edit.action === "highlight") {
+        inverse = { action: "highlight", color: thread.color || null, anchor: thread.anchor };
+        if (edit.color) thread.color = edit.color;
+        else delete thread.color;
+      } else if (edit.action === "reply") {
+        inverse = { action: "removeReply", replyId: edit.reply.id };
+        thread.replies = (thread.replies || []).concat(edit.reply);
+        if (thread.status === "highlight") thread.status = "open";
+      } else if (edit.action === "removeReply") {
+        var reply = thread.replies.find(function (r) { return r.id === edit.replyId; });
+        if (!reply) return;
+        inverse = { action: "reply", reply: reply };
+        thread.replies = thread.replies.filter(function (r) { return r.id !== edit.replyId; });
+        if (!thread.replies.length) thread.status = "highlight";
+      } else if (edit.action === "status") {
+        inverse = { action: "status", status: thread.status, author: thread.solvedBy, solvedAt: thread.solvedAt };
+        thread.status = edit.status;
+        thread.solvedBy = edit.status === "solved" ? edit.author : null;
+        thread.solvedAt = edit.status === "solved" ? (edit.solvedAt || at) : null;
+      } else return;
+
+      if (thread) thread.updatedAt = at;
+      inverse.id = id;
+      inverseStack.push(inverse);
+      if (inverseStack.length > 100) inverseStack.shift();
+      saveEdit(Object.assign({ at: at }, edit));
+      return thread;
+    }
+    function commitEdit(edit) {
+      var thread = applyEdit(edit, undoStack);
+      redoStack.length = 0;
+      return thread;
+    }
+    function travelHistory(redo) {
+      var from = redo ? redoStack : undoStack;
+      var thread = applyEdit(from.pop(), redo ? undoStack : redoStack);
+      if (thread && !matchesFilter(thread)) activeFilter = "all";
+      hideSelBar();
+      renderDrawer();
+      if (pendingAnchor) wrapDraftHighlight(pendingAnchor);
+    }
+
     function updateSyncStatus() {
       var openCount = state.threads.filter(function (t) { return (t.status || "open") === "open"; }).length;
-      if (badgeEl) {
-        badgeEl.textContent = String(openCount);
-        badgeEl.setAttribute("data-zero", String(openCount === 0));
-      }
-      if (countEl) {
-        countEl.textContent = openCount + " 未解决 / 共 " + state.threads.length;
-      }
+      var highlights = state.threads.filter(function (t) { return t.color; }).length;
+      countEl.textContent = highlights + " 高亮 · " + openCount + " 未解决";
       if (dotEl) dotEl.classList.toggle("is-dirty", isDirty);
       if (session) {
         saveBtn.hidden = !saveFailed;
-        syncTextEl.textContent = saving ? "正在保存评论…" : saveFailed ? "评论未写入原文件" :
-          isDirty ? "有待保存的评论" : "评论自动保存已开启";
+        syncTextEl.textContent = saving ? "正在保存…" : saveFailed ? "改动未写入原文件" :
+          isDirty ? "有待保存的评论" : "自动保存已开启";
       } else if (syncTextEl) {
         syncTextEl.textContent = isDirty ? "有未写回 HTML 的批注改动" : "与当前 HTML 文件同步";
       }
     }
 
+    function matchesFilter(thread) {
+      if (activeFilter === "highlight") return !!thread.color;
+      return activeFilter === "all" || (thread.status || "open") === activeFilter;
+    }
+
     function renderDrawer() {
       applyHighlights();
       updateSyncStatus();
-      var visible = state.threads.filter(function (t) {
-        if (activeFilter === "all") return true;
-        return (t.status || "open") === activeFilter;
+      drawer.querySelectorAll("[data-ed-filter]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.dataset.edFilter === activeFilter));
       });
+      var visible = state.threads.filter(matchesFilter);
       if (!visible.length) {
-        listEl.innerHTML =
-          '<div class="ed-empty">' +
-            (activeFilter === "solved"
-              ? "暂无已解决的批注。"
-              : "还没有批注。<br>选中正文任意文字，点击 <strong>评论</strong> 或按 <kbd>N</kbd> 发起讨论（按 <kbd>C</kbd> 复制）。") +
-          "</div>";
+        var empty = {
+          all: "选中正文后按 <kbd>1–5</kbd> 高亮，按 <kbd>N</kbd> 添加批注。",
+          highlight: "选中正文后点击色点，或按 <kbd>1–5</kbd> 高亮。",
+          open: "暂无未解决的批注。",
+          solved: "暂无已解决的批注。"
+        };
+        listEl.innerHTML = '<div class="ed-empty">' + empty[activeFilter] + "</div>";
         return;
       }
       listEl.innerHTML = visible.map(function (t) {
         var isSolved = t.status === "solved";
+        var highlightOnly = t.status === "highlight";
+        var color = COLORS.indexOf(t.color);
+        var colorAttr = color < 0 ? "" : ' data-ed-color="' + t.color + '"';
         var anchorClass = "ed-thread-anchor";
         var anchorLabel = "";
         if (!t.anchor || t.anchor.type === "page") {
@@ -436,15 +597,14 @@
           anchorClass += " is-deleted";
           anchorLabel = "原文已删除「" + escHtml(t.anchor.quote) + "」";
         } else {
-          var sec = t.anchor.sectionId ? "#" + escHtml(t.anchor.sectionId) + " · " : "";
-          anchorLabel = sec + "「" + escHtml(t.anchor.quote) + "」";
+          anchorLabel = "「" + escHtml(t.anchor.quote) + "」";
         }
         var repliesHtml = (t.replies || []).map(function (r) {
           var isAgent = AGENT_AUTHORS.test(String(r.author || "").trim());
           return (
             '<div class="ed-reply' + (isAgent ? " is-agent" : "") + '">' +
               '<div class="ed-reply-head">' +
-                '<span class="ed-reply-author">' + escHtml(r.author || "User") + (isAgent ? " · Agent" : "") + '</span>' +
+                '<span class="ed-reply-author">' + escHtml(r.author || "User") + (isAgent && !/^agent$/i.test(r.author) ? " · Agent" : "") + '</span>' +
                 '<span class="ed-reply-time">' + escHtml(fmtTime(r.at)) + '</span>' +
               '</div>' +
               '<div class="ed-reply-body">' + renderInlineMd(r.text) + '</div>' +
@@ -453,11 +613,11 @@
         }).join("");
 
         return (
-          '<article class="ed-thread' + (t.id === activeThreadId ? " is-active" : "") + '" data-thread-id="' + escHtml(t.id) + '" data-status="' + escHtml(t.status || "open") + '">' +
+          '<article class="ed-thread' + (t.id === activeThreadId ? " is-active" : "") + '" data-thread-id="' + escHtml(t.id) + '" data-status="' + escHtml(t.status || "open") + '"' + colorAttr + '>' +
             '<div class="ed-thread-top">' +
               '<button type="button" class="' + anchorClass + '" data-ed-jump="' + escHtml(t.id) + '" title="定位到原文">' + anchorLabel + '</button>' +
               '<div class="ed-thread-meta">' +
-                '<span class="ed-status-pill' + (isSolved ? " is-solved" : "") + '">' + (isSolved ? "✓ 已解决" : "未解决") + '</span>' +
+                '<span class="ed-status-pill' + (isSolved ? " is-solved" : "") + '">' + (highlightOnly ? COLOR_NAMES[color] + "色高亮" : isSolved ? "✓ 已解决" : "未解决") + '</span>' +
               '</div>' +
             '</div>' +
             '<div class="ed-replies">' + repliesHtml + '</div>' +
@@ -470,8 +630,8 @@
             '</div>' +
             '<div class="ed-thread-actions">' +
               '<div class="group">' +
-                '<button type="button" class="ed-btn is-ghost" data-ed-open-reply="' + escHtml(t.id) + '">回复</button>' +
-                '<button type="button" class="ed-btn is-ghost" data-ed-toggle-solve="' + escHtml(t.id) + '">' + (isSolved ? "重新打开" : "解决 ✓") + '</button>' +
+                '<button type="button" class="ed-btn is-ghost" data-ed-open-reply="' + escHtml(t.id) + '">' + (highlightOnly ? "添加批注" : "回复") + '</button>' +
+                (highlightOnly ? "" : '<button type="button" class="ed-btn is-ghost" data-ed-toggle-solve="' + escHtml(t.id) + '">' + (isSolved ? "重新打开" : "解决 ✓") + '</button>') +
               '</div>' +
               '<button type="button" class="ed-btn is-ghost is-danger" data-ed-delete="' + escHtml(t.id) + '">删除</button>' +
             '</div>' +
@@ -480,28 +640,33 @@
       }).join("");
     }
 
-    function openDrawer(focusThreadId) {
-      drawer.classList.add("is-open");
-      document.body.classList.add("ed-comments-open");
-      if (focusThreadId) {
-        activeThreadId = focusThreadId;
-        var t = state.threads.find(function (x) { return x.id === focusThreadId; });
-        if (t && activeFilter !== "all" && activeFilter !== (t.status || "open")) {
-          activeFilter = "all";
-          drawer.querySelectorAll("[data-ed-filter]").forEach(function (b) {
-            b.setAttribute("aria-pressed", String(b.getAttribute("data-ed-filter") === "all"));
-          });
-        }
-        renderDrawer();
-        var card = drawer.querySelector('[data-thread-id="' + focusThreadId + '"]');
-        if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      } else {
-        renderDrawer();
+    function setDock(panel) {
+      cancelDelete();
+      if (panel) {
+        divider.setAttribute("aria-controls", panel.id);
+        sizeDock();
       }
+      drawer.hidden = panel !== drawer;
+      if (directory) directory.hidden = panel !== directory;
+      if (triggerBtn) triggerBtn.setAttribute("aria-expanded", String(panel === drawer));
+      if (indexBtn) indexBtn.setAttribute("aria-expanded", String(panel === directory));
+      document.body.classList.toggle("ed-dock-open", !!panel);
+      hideSelBar();
+    }
+    function openDrawer(focusThreadId) {
+      setDock(drawer);
+      if (!focusThreadId) return;
+      activeThreadId = focusThreadId;
+      var thread = state.threads.find(function (x) { return x.id === focusThreadId; });
+      if (thread && !matchesFilter(thread)) activeFilter = "all";
+      renderDrawer();
+      var card = drawer.querySelector('[data-thread-id="' + focusThreadId + '"]');
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     function closeDrawer() {
-      drawer.classList.remove("is-open");
-      document.body.classList.remove("ed-comments-open");
+      setDock(null);
+      activeThreadId = null;
+      drawer.querySelectorAll(".is-active").forEach(function (el) { el.classList.remove("is-active"); });
       closeComposer();
     }
 
@@ -535,7 +700,7 @@
       }
       var quote = sel.toString().replace(/\s+/g, " ").trim();
       if (!quote || quote.length < 1) return null;
-      var rawQuote = sel.toString();
+      var rawQuote = range.toString();
       var secEl = el ? el.closest("section[id], article[id]") : null;
       var scope = secEl || main;
       var idx = collectTextNodes(scope);
@@ -562,15 +727,43 @@
 
     function showSelBar(rect) {
       selBar.hidden = false;
-      var bw = selBar.offsetWidth || 110;
-      var bh = selBar.offsetHeight || 34;
-      var left = Math.max(12, Math.min(window.innerWidth - bw - 12, rect.left + rect.width / 2 - bw / 2));
-      var top = rect.top > bh + 16 ? rect.top - bh - 10 : rect.bottom + 10;
-      selBar.style.left = left + "px";
+      // Pin the right edge so the copy and comment buttons stay still.
+      var width = selBar.offsetWidth;
+      var expanded = width - selBar.querySelector(".ed-palette").offsetWidth + 104;
+      var right = Math.max(10, Math.min(innerWidth - expanded - 10, innerWidth - rect.left - (rect.width + width) / 2));
+      var below = rect.top < selBar.offsetHeight + 48;
+      var top = below ? rect.bottom + 10 : rect.top - selBar.offsetHeight - 10;
+      selBar.classList.toggle("below", below);
+      selBar.style.right = right + "px";
       selBar.style.top = top + "px";
     }
     function hideSelBar() {
       selBar.hidden = true;
+      selectedAnchor = null;
+    }
+
+    function threadAt(anchor) {
+      if (anchor.type !== "text") return null;
+      return state.threads.find(function (t) {
+        var a = t.anchor;
+        return a && a.sectionId === anchor.sectionId && a.quote === anchor.quote &&
+          a.prefix === anchor.prefix && a.suffix === anchor.suffix;
+      });
+    }
+
+    function highlightSelection(color) {
+      var cap = captureSelectionAnchor();
+      var anchor = cap ? cap.anchor : selectedAnchor;
+      if (!anchor || anchor.type !== "text") return;
+      var existing = threadAt(anchor);
+      var thread = existing && existing.color === color ? existing : commitEdit({
+        action: "highlight", id: existing ? existing.id : uid("c"), color: color, anchor: anchor
+      });
+      window.getSelection().removeAllRanges();
+      hideSelBar();
+      activeThreadId = null;
+      if (thread && !matchesFilter(thread)) activeFilter = "all";
+      renderDrawer();
     }
 
     function wrapDraftHighlight(anchorObj) {
@@ -601,9 +794,7 @@
 
     function openComposer(anchorObj) {
       pendingAnchor = anchorObj;
-      hideSelBar();
-      drawer.classList.add("is-open");
-      document.body.classList.add("ed-comments-open");
+      setDock(drawer);
       renderDrawer();
       wrapDraftHighlight(anchorObj);
       composer.hidden = false;
@@ -628,17 +819,11 @@
       if (!text || !pendingAnchor) return;
       setAuthor(composerAuthor.value);
       var ts = nowIso();
-      var thread = {
-        id: uid("c"),
-        status: "open",
-        anchor: pendingAnchor,
-        replies: [{ id: uid("r"), author: defaultAuthor, at: ts, text: text }],
-        solvedBy: null,
-        solvedAt: null,
-        updatedAt: ts,
-      };
-      state.threads.unshift(thread);
-      saveEdit({ action: "create", id: thread.id, at: ts, anchor: thread.anchor, reply: thread.replies[0] });
+      var reply = { id: uid("r"), author: defaultAuthor, at: ts, text: text };
+      var thread = threadAt(pendingAnchor);
+      thread = thread && thread.status === "highlight"
+        ? commitEdit({ action: "reply", id: thread.id, reply: reply })
+        : commitEdit({ action: "create", id: uid("c"), anchor: pendingAnchor, reply: reply });
       closeComposer();
       try { window.getSelection().removeAllRanges(); } catch (_) {}
       openDrawer(thread.id);
@@ -648,9 +833,14 @@
     function buildCleanHtml() {
       var clone = document.documentElement.cloneNode(true);
       var cloneBody = clone.querySelector("body");
-      if (cloneBody) cloneBody.classList.remove("ed-comments-open");
+      if (cloneBody) {
+        cloneBody.classList.remove("ed-dock-open", "ed-resizing");
+        cloneBody.style.removeProperty("--ed-drawer-w");
+      }
+      clone.querySelectorAll("#directory, #preset-list").forEach(function (el) { el.hidden = true; });
+      clone.querySelectorAll(".tools [aria-expanded]").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
       // Remove comment runtime overlays from clone
-      clone.querySelectorAll(".ed-sel-bar, .ed-composer-slot, .ed-drawer, .diagram-lb").forEach(function (n) { n.remove(); });
+      clone.querySelectorAll(".ed-sel-bar, .ed-composer-slot, #annotations, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
       // Unwrap inline marks in clone so saved HTML text stays clean
       unwrapMarks(clone);
       // Restore clean Mermaid source so next load re-renders crisply
@@ -732,7 +922,7 @@
 
     function exportMarkdownForAgent() {
       var openThreads = state.threads.filter(function (t) { return (t.status || "open") === "open"; });
-      var list = openThreads.length ? openThreads : state.threads;
+      var list = openThreads.length ? openThreads : state.threads.filter(function (t) { return t.status !== "highlight"; });
       var lines = [
         "请阅读本页 HTML（" + currentFileName() + "）中的以下批注并给出反馈（如需修改正文请直接更新，并将回复写回 #editorial-comments-data）：",
         "",
@@ -751,6 +941,10 @@
     }
 
     async function copyForAgent() {
+      if (!state.threads.some(function (t) { return t.status !== "highlight"; })) {
+        feedbackEl.textContent = "暂无批注。可在高亮下添加批注后再复制。";
+        return;
+      }
       var text = exportMarkdownForAgent();
       try {
         await navigator.clipboard.writeText(text);
@@ -791,21 +985,40 @@
     function handleSelection() {
       clearTimeout(selTimer);
       selTimer = setTimeout(function () {
-        if (!composer.hidden) return;
+        if (!drawer.hidden && !composer.hidden) return;
         var cap = captureSelectionAnchor();
         if (cap) {
-          pendingAnchor = cap.anchor;
+          selectedAnchor = cap.anchor;
           showSelBar(cap.rect);
         } else {
           hideSelBar();
         }
       }, 40);
     }
-    document.addEventListener("mouseup", handleSelection);
+    document.addEventListener("mouseup", function (e) {
+      if (!selBar.contains(e.target)) handleSelection();
+    });
+    document.addEventListener("touchend", handleSelection);
+    selBar.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    selBar.querySelectorAll("[data-ed-color]").forEach(function (button) {
+      button.addEventListener("click", function () { highlightSelection(button.dataset.edColor); });
+    });
     document.addEventListener("keydown", function (e) {
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .diagram-lb.is-open")) return;
+      if (!isEditableTarget(e.target) && (e.metaKey || e.ctrlKey) && !e.altKey &&
+          e.key.toLowerCase() === "z") {
+        if ((e.shiftKey ? redoStack : undoStack).length) {
+          e.preventDefault();
+          travelHistory(e.shiftKey);
+        }
+        return;
+      }
       if (e.key === "Escape") {
-        hideSelBar();
-        closeComposer();
+        if (cancelDelete()) { e.preventDefault(); return; }
+        if (!selBar.hidden) hideSelBar();
+        else if (!drawer.hidden && !composer.hidden) closeComposer();
+        else if (directory && !directory.hidden) setDock(null);
+        else if (!drawer.hidden) closeDrawer();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.altKey && (e.key === "m" || e.key === "M")) {
@@ -815,8 +1028,15 @@
         else openComposer({ type: "page", sectionId: null, quote: "" });
         return;
       }
-      if (selBar.hidden || isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       var k = (e.key || "").toLowerCase();
+      if (!e.shiftKey && /^[1-5]$/.test(k)) {
+        if (selBar.hidden && !captureSelectionAnchor()) return;
+        e.preventDefault();
+        highlightSelection(COLORS[Number(k) - 1]);
+        return;
+      }
+      if (selBar.hidden) return;
       if (k === "n") {
         e.preventDefault();
         var capN = captureSelectionAnchor();
@@ -827,7 +1047,7 @@
       }
     });
     document.addEventListener("keyup", function (e) {
-      if (e.key === "Escape" || isEditableTarget(e.target)) return;
+      if (e.key === "Escape" || isEditableTarget(e.target) || selBar.contains(e.target)) return;
       handleSelection();
     });
 
@@ -849,9 +1069,13 @@
       }
     });
 
+    if (indexBtn && directory) {
+      indexBtn.addEventListener("click", function () { setDock(directory.hidden ? directory : null); });
+      directory.querySelector("[data-ed-close]").addEventListener("click", function () { setDock(null); });
+    }
     if (triggerBtn) {
       triggerBtn.addEventListener("click", function () {
-        if (drawer.classList.contains("is-open")) closeDrawer();
+        if (!drawer.hidden) closeDrawer();
         else openDrawer();
       });
     }
@@ -862,15 +1086,12 @@
     drawer.querySelectorAll("[data-ed-filter]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activeFilter = btn.getAttribute("data-ed-filter") || "open";
-        drawer.querySelectorAll("[data-ed-filter]").forEach(function (b) {
-          b.setAttribute("aria-pressed", String(b === btn));
-        });
         renderDrawer();
       });
     });
     if (session) {
       saveBtn.textContent = "重试保存";
-      feedbackEl.textContent = "发送评论后会自动写入原 HTML 文件。";
+      feedbackEl.textContent = "高亮与批注会自动写入原 HTML 文件。";
       saveBtn.addEventListener("click", flushChanges);
       window.setInterval(function () {
         if (pending.length) flushChanges();
@@ -885,7 +1106,8 @@
     // Click on inline highlight inside <main>
     main.addEventListener("click", function (e) {
       var mark = e.target.closest && e.target.closest("mark.ed-hl");
-      if (!mark) return;
+      if (!mark || !window.getSelection().isCollapsed) return;
+      e.preventDefault();
       var id = mark.getAttribute("data-comment-id");
       if (id) openDrawer(id);
     });
@@ -923,11 +1145,8 @@
         var t = state.threads.find(function (x) { return x.id === id; });
         if (!t) return;
         setAuthor(drawerAuthor.value);
-        var ts = nowIso();
-        t.replies = t.replies || [];
-        t.replies.push({ id: uid("r"), author: defaultAuthor, at: ts, text: text });
-        t.updatedAt = ts;
-        saveEdit({ action: "reply", id: id, at: ts, reply: t.replies[t.replies.length - 1] });
+        commitEdit({ action: "reply", id: id,
+          reply: { id: uid("r"), author: defaultAuthor, at: nowIso(), text: text } });
         activeThreadId = id;
         renderDrawer();
         return;
@@ -938,24 +1157,21 @@
         var sid = solveBtn.getAttribute("data-ed-toggle-solve");
         var st = state.threads.find(function (x) { return x.id === sid; });
         if (!st) return;
-        var nowSolved = st.status !== "solved";
-        st.status = nowSolved ? "solved" : "open";
-        st.solvedBy = nowSolved ? defaultAuthor : null;
-        st.updatedAt = nowIso();
-        st.solvedAt = nowSolved ? st.updatedAt : null;
-        saveEdit({ action: "status", id: sid, at: st.updatedAt, status: st.status, author: defaultAuthor });
+        commitEdit({ action: "status", id: sid,
+          status: st.status === "solved" ? "open" : "solved", author: defaultAuthor });
         renderDrawer();
         return;
       }
 
       var delBtn = e.target.closest("[data-ed-delete]");
       if (delBtn) {
-        var did = delBtn.getAttribute("data-ed-delete");
-        if (!confirm("删除这条批注线程？")) return;
-        state.threads = state.threads.filter(function (x) { return x.id !== did; });
-        state.deletedIds = (state.deletedIds || []).concat([did]);
-        if (activeThreadId === did) activeThreadId = null;
-        saveEdit({ action: "delete", id: did, at: nowIso() });
+        if (!delBtn.hasAttribute("data-ed-confirm")) {
+          cancelDelete();
+          delBtn.setAttribute("data-ed-confirm", "");
+          delBtn.textContent = "确认";
+          return;
+        }
+        commitEdit({ action: "delete", id: delBtn.dataset.edDelete });
         renderDrawer();
       }
     });
@@ -979,18 +1195,8 @@
       buildCleanHtml: buildCleanHtml,
       exportMarkdown: exportMarkdownForAgent,
       addThread: function (anchor, text, author) {
-        var ts = nowIso();
-        var t = {
-          id: uid("c"),
-          status: "open",
-          anchor: anchor,
-          replies: [{ id: uid("r"), author: author || defaultAuthor, at: ts, text: text }],
-          solvedBy: null,
-          solvedAt: null,
-          updatedAt: ts,
-        };
-        state.threads.unshift(t);
-        saveEdit({ action: "create", id: t.id, at: ts, anchor: t.anchor, reply: t.replies[0] });
+        var t = commitEdit({ action: "create", id: uid("c"), anchor: anchor,
+          reply: { id: uid("r"), author: author || defaultAuthor, at: nowIso(), text: text } });
         renderDrawer();
         return t;
       },

@@ -7,20 +7,24 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 ## Reader Interaction (Quiet.md Parity)
 
 1. **划词评论 (Select to comment)**
-   - Selecting any text inside `<main>` pops up a compact dark bar with two actions: **复制** (`C`) and **评论** (`N`).
-   - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) smoothly opens the **docked right-side comment pane** (shifting the main article left on viewports `>= 1080px` instead of covering prose with a floating modal), highlights the selected passage inline, and focuses the draft composer at the top of the right pane.
+   - Selecting text inside `<main>` opens a toolbar with five overlapping color dots, **复制** (`C`) and **评论** (`N`). Hover or focus the dots to expand them leftward. Touch screens show the expanded palette.
+   - Click a dot or press `1–5` for yellow, green, blue, pink or purple. Select the same passage again to change its color. Click its mark to jump to the sidebar and choose **添加批注** to start a discussion.
+   - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) opens the **docked right-side annotation pane** alongside the article, highlights the selected passage inline, and focuses the draft composer at the top of the right pane.
    - Clicking `复制` or pressing `C` copies the selected text to the clipboard with instant confirmation.
    - Also supports **全文评论** (`+ 全文评论` in the comment pane header, or `⌘⌥M` with no selection).
 2. **Inline Highlights & Bidirectional Jump**
    - Open threads highlight their anchored words in `<main>` with `<mark class="ed-hl" data-comment-id="…" data-status="open">`.
    - Solved threads keep a quiet dashed underline (`data-status="solved"`).
-   - Clicking a `<mark>` opens the right-side slide-over **批注与评论** drawer and focuses that thread; clicking a thread's quote jumps smoothly to `<mark>` and flashes it.
+   - Clicking a `<mark>` opens the docked **高亮与批注** pane and focuses that thread; clicking a thread's quote jumps smoothly to `<mark>` and flashes it.
    - If the anchored text was later rewritten or deleted by an Agent, the thread stays intact and displays `原文已删除「…」`.
 3. **Thread Lifecycle**
-   - Multi-turn replies (`回复` button per thread), `解决 ✓` / `重新打开`, `删除`, and status filters (`未解决` / `已解决` / `全部`).
+   - Multi-turn replies (`回复` button per thread), `解决 ✓` / `重新打开`, `删除`, and status filters (`全部` / `高亮` / `未解决` / `已解决`).
+   - Drag the left edge of either right pane or focus the divider and use the arrow keys. The directory and annotations share one locally saved width ratio.
+   - Click **删除** once to show **确认** on that button. Click again to delete. Escape or a click elsewhere cancels the confirmation.
+   - **⌘Z** undoes and **⇧⌘Z** redoes the last highlight, color, comment, reply, status change or deletion. Ctrl works in place of ⌘. Text fields keep native undo. New edits clear redo. The two stacks last until reload and retain up to 100 edits. Changes made through undo and redo follow the active saving mode.
    - Replies authored by an Agent (`Antigravity`, `Claude`, `Codex`, `Gemini`, `GPT`, `Agent`, `Assistant`) automatically receive an accent wash and `· Agent` tag.
 4. **Saving & Agent Handoff**
-   - Through the skill’s local review URL, sending a comment or reply, solving, reopening, or deleting a thread automatically updates the original HTML. Unsent text stays in the composer.
+   - Through the skill’s local review URL, creating or recoloring a highlight, sending a comment or reply, solving, reopening, or deleting a thread automatically updates the original HTML. Unsent text stays in the composer.
    - Directly opening the file keeps the manual **保存到 HTML** action.
    - Clicking **复制给 Agent** copies a structured Markdown handoff of all open threads for instant pasting.
 
@@ -31,8 +35,8 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 **Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session serves one trusted file on a random `127.0.0.1` port. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. It serves no other files.
 
 - The page sends ordered edits to `POST /comments`. The server reads the latest HTML from disk, applies the edits by thread and reply ID, and replaces only the JSON inside `#editorial-comments-data`. This preserves external prose edits, Agent replies, Mermaid sources, and review decisions. Review cards keep their own [save workflow](review-mode.md).
-- Wait for **评论已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, copy the pending comments before closing or reloading, then relaunch the file. A new URL has a separate session.
-- The page sends a heartbeat every minute. The server stops after 30 idle minutes. Refresh the review URL to see external edits. For an older generated page, replace its inline comment JS and CSS with the current assets, preserving its embedded JSON, before launching autosave.
+- Wait for **高亮与批注已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, copy the pending comments before closing or reloading, then relaunch the file. A new URL has a separate session.
+- The page sends a heartbeat every minute. The server stops after 30 idle minutes. Refresh the review URL to see external edits. For an older generated page, use the latest scaffold and inline comment assets, preserving the article, navigation targets and embedded JSON, before launching autosave. Restart servers using an older edit protocol before opening the updated page. Undo can remove a reply by ID, clear a color, or restore a deleted thread with its original ID.
 
 **Standalone HTML.** Opening the file directly or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
 
@@ -77,7 +81,8 @@ All persisted comments live inside one `<script>` block near the bottom of `<bod
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique thread id (`c_…`) |
-| `status` | `"open"` or `"solved"` |
+| `status` | `"highlight"` for a color mark with empty `replies`, `"open"` after its first comment, or `"solved"` |
+| `color` | Optional. Preserve `yellow`, `green`, `blue`, `pink` or `purple` across replies and status changes. |
 | `anchor.type` | `"text"` (inline selection) or `"page"` (全文评论) |
 | `anchor.sectionId` | Nearest `<section id>` / `<article id>` for scoped resilient re-anchoring |
 | `anchor.quote` / `prefix` / `suffix` | Exact selected text + up to 28 chars of surrounding context |
@@ -91,7 +96,7 @@ All persisted comments live inside one `<script>` block near the bottom of `<bod
 When the user asks you to read comments in an HTML explainer and respond (or address their annotations):
 
 1. **Read `#editorial-comments-data`** from the target `.html` file (use `read_file` or a small read-only script to extract `<script id="editorial-comments-data">`).
-2. **Filter for `status === "open"` threads** (skip already solved threads unless the user specifically mentions one).
+2. **Filter for `status === "open"` threads** (skip plain highlights and solved threads unless explicitly requested).
 3. **For each open thread**:
    - Inspect `anchor.sectionId`, `anchor.quote`, and every reply in `replies` to understand the full conversation.
    - If the comment asks for a **document edit** (clarification, correction, expansion, restructure), apply the minimal clean edit in `<main>` directly via `edit_file`.
