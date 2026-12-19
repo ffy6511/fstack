@@ -9,7 +9,7 @@ description: >
   margin callouts, pipeline, stepper, equation inspector, booktabs tables,
   bars, SVG plots, figures/lightbox, glossary tooltips), Mermaid 11 click-to-zoom
   diagrams, highlight.js code, and Quiet-style select-and-comment threads that
-  persist into the HTML file for Agent feedback ("阅读这个 html 中的评论并反馈").
+  auto-save to the original HTML via a loopback server for Agent feedback ("阅读这个 html 中的评论并反馈").
   Also covers review mode (decision cards + editable draft) and side-by-side text diff.
   Invoke with /editorial-html-explainer. Manual only — do not auto-run on
   generic "write HTML" or architecture-review requests.
@@ -38,9 +38,21 @@ One self-contained `.html`. Visual first, open-paper editorial print aesthetic, 
    - Inline [assets/comments.css](assets/comments.css) at the `/* === INLINE assets/comments.css HERE === */` marker and [assets/comments.js](assets/comments.js) before `</body>` so the output stays a single self-contained `.html` file.
    - Keep `<script id="editorial-comments-data" type="application/json">` in place so the user can select text, comment in threads, save back to the HTML file, and ask any Agent to read and reply.
    - Wire all section & sub-article `id`s cleanly into the left rail `<nav>` (the mobile `<dialog id="directory">` mirrors it automatically).
-5. **Run the QA checklist below**, then open the file (`open` on macOS) and give the user the absolute path.
+5. **Run the QA checklist below**, then launch the review URL as described below. Give the user the live review link for commenting and the absolute path to the standalone file.
 
 Default output: a path the user named; else next to the topic files, not inside an unrelated repo.
+
+## Open with comment autosave
+
+Use [scripts/serve_comments.py](scripts/serve_comments.py) by default for both explainers and review pages. Run from this skill directory with `html` set to the absolute path of the finished file. The script uses Python 3.9+ and the standard library, starts a background server, and prints a private loopback URL. On macOS:
+
+```sh
+url="$(python3 scripts/serve_comments.py "$html")" && printf '%s\n' "$url" && open "$url"
+```
+
+On other systems open the printed URL in the default browser. Do not use a static server. Use only trusted HTML with the current inline comment assets. If serving fails, fix missing assets or invalid comment JSON first. If Python or loopback is unavailable, open the standalone file and describe manual saving.
+
+While the page is open it keeps the server alive. After 30 minutes without requests the server exits. Run the command again to reopen the document with autosave. Opening the file directly uses the standalone fallback. See [comment persistence](references/comments.md#saving-modes) for failure recovery and the boundary with review decisions.
 
 ## Hard rules
 
@@ -51,7 +63,7 @@ Default output: a path the user named; else next to the topic files, not inside 
 - **Code**: local **Maple Mono CN** stack (`--mono`); every highlighted block uses `<figure class="code-block"><figcaption>…</figcaption><pre><code class="language-…">`. Never let highlight.js touch `pre.mermaid` or `.text-diff`.
 - **Never write a literal closing script tag inside a `<script>` block** (even in comments or JSON) — escape `<` as `\u003c` inside JSON data blocks.
 - **Diagrams**: mix Mermaid (`flowchart` / `sequenceDiagram` inside `.diagram-box` with click-to-zoom lightbox) and hand-built visuals (`.pe-pipeline`, `.pe-stepper`, `.pe-svg-card`, `.mass-grid`, `.stack-bands`, `.state-row`). Quote Mermaid labels containing `()`, `/`, or `:`.
-- **Open after write.**
+- **Open the local review URL after writing.** Keep the standalone manual save and download paths intact.
 
 ## Do not
 
@@ -68,5 +80,6 @@ Verify and fix any failures in the same turn before opening:
 - All 3 theme presets (`minimal`, `claude`, `nature`) and light/dark toggle switch tokens cleanly (`--paper`, `--ink`, `--brand-color`, `--emphasis`, `--wash`), and dark mode re-renders Mermaid diagrams cleanly with legible text.
 - Each `pre.mermaid` renders cleanly with zero “Syntax error in text”, retains `data-mermaid-src`, and opens the fullscreen zoom lightbox on click (`Esc` / `+/-` / `0`).
 - Selecting text in `<main>` opens the floating `评论` bar; creating a comment wraps `<mark class="ed-hl">`, renders the thread in the drawer, supports replies & solve/reopen, and `EditorialComments.buildCleanHtml()` produces clean HTML with updated `#editorial-comments-data` and unwrapped text / restored Mermaid source.
+- The local review URL enables automatic comment writes without a file picker. Test writes on a disposable copy only. A direct `file://` open still offers **保存到 HTML**.
 - Highlight.js touches only `pre code[class*='language-']` (never `pre.mermaid` or `.text-diff`); code blocks escape `<` / `>`.
 - Review mode (when used): all items render, radio updates progress/summary, `一键采用推荐` never overwrites decided items.

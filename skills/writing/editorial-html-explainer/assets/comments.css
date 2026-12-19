@@ -235,6 +235,7 @@ body.ed-comments-open .ed-cmt-trigger {
   white-space: nowrap;
   transition: border-color .15s, color .15s, background-color .15s;
 }
+.ed-btn[hidden] { display: none; }
 .ed-btn:hover {
   border-color: var(--brand-color);
   color: var(--emphasis);

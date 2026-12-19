@@ -127,12 +127,19 @@
     if (!main) return;
 
     // 1. State initialization & merge
+    var session = location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+      location.pathname.match(/^\/editorial\/([a-f0-9]{48})\//);
     var embedded = readEmbedded();
     var local = null;
-    try { local = JSON.parse(safeGet(storageKey()) || "null"); } catch (_) {}
+    try {
+      local = JSON.parse((session ? sessionStorage.getItem(storageKey()) : safeGet(storageKey())) || "null");
+    } catch (_) {}
+    var pending = session && local && Array.isArray(local.pending) ? local.pending : [];
+    var saving = false;
+    var saveFailed = false;
     var init = mergeStores(embedded, local);
     var state = init.state;
-    var isDirty = init.dirty;
+    var isDirty = session ? pending.length > 0 : init.dirty;
     var activeFilter = "open";
     var activeThreadId = null;
     var pendingAnchor = null;
@@ -190,7 +197,7 @@
       '<div class="ed-drawer-list" data-ed-list></div>' +
       '<div class="ed-drawer-foot">' +
         '<div class="ed-sync-row">' +
-          '<span><i class="ed-sync-dot" data-ed-dot></i><span data-ed-sync-text>与当前 HTML 文件同步</span></span>' +
+          '<span><i class="ed-sync-dot" data-ed-dot></i><span data-ed-sync-text role="status">与当前 HTML 文件同步</span></span>' +
         '</div>' +
         '<div class="ed-foot-btns">' +
           '<button type="button" class="ed-btn is-primary" data-ed-save>保存到 HTML</button>' +
@@ -213,6 +220,7 @@
     var dotEl = drawer.querySelector("[data-ed-dot]");
     var syncTextEl = drawer.querySelector("[data-ed-sync-text]");
     var feedbackEl = drawer.querySelector("[data-ed-feedback]");
+    var saveBtn = drawer.querySelector("[data-ed-save]");
 
     composerAuthor.value = defaultAuthor;
     drawerAuthor.value = defaultAuthor;
@@ -325,15 +333,61 @@
     }
 
     // 4. Persist & render
-    function saveLocal() {
+    // Keep failed edits across reloads of this tab. Standalone files use the
+    // original localStorage cache and never contact a server.
+    function cacheChanges() {
+      if (!session) {
+        safeSet(storageKey(), JSON.stringify(state));
+        return;
+      }
+      try {
+        if (pending.length) sessionStorage.setItem(storageKey(), JSON.stringify(Object.assign({}, state, { pending: pending })));
+        else sessionStorage.removeItem(storageKey());
+      } catch (_) {}
+    }
+
+    function post(path, edits) {
+      var body = JSON.stringify(edits);
+      return fetch(location.origin + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Editorial-Token": session[1] },
+        body: body,
+        keepalive: new Blob([body]).size < 60000,
+        redirect: "error",
+      });
+    }
+
+    async function flushChanges() {
+      if (saving || !pending.length) return;
+      saving = true;
+      saveFailed = false;
+      feedbackEl.textContent = "";
+      updateSyncStatus();
+      try {
+        while (pending.length) {
+          var count = pending.length;
+          var response = await post("/comments", pending);
+          if (response.status !== 204) throw new Error("Save failed");
+          pending.splice(0, count);
+          cacheChanges();
+        }
+        isDirty = false;
+        feedbackEl.textContent = "评论已写入原文件，可让 Agent 直接读取。";
+      } catch (_) {
+        saveFailed = true;
+        feedbackEl.textContent = "请重试。若本地服务已退出，请先复制评论给 Agent。";
+      } finally {
+        saving = false;
+        updateSyncStatus();
+      }
+    }
+
+    function saveEdit(edit) {
       state.updatedAt = nowIso();
       isDirty = true;
-      safeSet(storageKey(), JSON.stringify({
-        version: 1,
-        updatedAt: state.updatedAt,
-        threads: state.threads,
-        deletedIds: state.deletedIds || [],
-      }));
+      if (session) pending.push(edit);
+      cacheChanges();
+      if (session) flushChanges();
     }
 
     function updateSyncStatus() {
@@ -346,7 +400,11 @@
         countEl.textContent = openCount + " 未解决 / 共 " + state.threads.length;
       }
       if (dotEl) dotEl.classList.toggle("is-dirty", isDirty);
-      if (syncTextEl) {
+      if (session) {
+        saveBtn.hidden = !saveFailed;
+        syncTextEl.textContent = saving ? "正在保存评论…" : saveFailed ? "评论未写入原文件" :
+          isDirty ? "有待保存的评论" : "评论自动保存已开启";
+      } else if (syncTextEl) {
         syncTextEl.textContent = isDirty ? "有未写回 HTML 的批注改动" : "与当前 HTML 文件同步";
       }
     }
@@ -580,7 +638,7 @@
         updatedAt: ts,
       };
       state.threads.unshift(thread);
-      saveLocal();
+      saveEdit({ action: "create", id: thread.id, at: ts, anchor: thread.anchor, reply: thread.replies[0] });
       closeComposer();
       try { window.getSelection().removeAllRanges(); } catch (_) {}
       openDrawer(thread.id);
@@ -698,7 +756,7 @@
         await navigator.clipboard.writeText(text);
         feedbackEl.textContent = "已复制批注 Markdown，可直接粘贴发给 Agent。";
       } catch (_) {
-        feedbackEl.textContent = "浏览器限制了剪贴板访问，请使用「保存到 HTML」。";
+        feedbackEl.textContent = session ? "浏览器限制了剪贴板访问，请手动复制评论。" : "浏览器限制了剪贴板访问，请使用「保存到 HTML」。";
       }
     }
 
@@ -810,7 +868,18 @@
         renderDrawer();
       });
     });
-    drawer.querySelector("[data-ed-save]").addEventListener("click", saveHtmlToDisk);
+    if (session) {
+      saveBtn.textContent = "重试保存";
+      feedbackEl.textContent = "发送评论后会自动写入原 HTML 文件。";
+      saveBtn.addEventListener("click", flushChanges);
+      window.setInterval(function () {
+        if (pending.length) flushChanges();
+        else post("/ping", []).catch(function () {});
+      }, 60000);
+      flushChanges();
+    } else {
+      saveBtn.addEventListener("click", saveHtmlToDisk);
+    }
     drawer.querySelector("[data-ed-copy]").addEventListener("click", copyForAgent);
 
     // Click on inline highlight inside <main>
@@ -858,7 +927,7 @@
         t.replies = t.replies || [];
         t.replies.push({ id: uid("r"), author: defaultAuthor, at: ts, text: text });
         t.updatedAt = ts;
-        saveLocal();
+        saveEdit({ action: "reply", id: id, at: ts, reply: t.replies[t.replies.length - 1] });
         activeThreadId = id;
         renderDrawer();
         return;
@@ -872,9 +941,9 @@
         var nowSolved = st.status !== "solved";
         st.status = nowSolved ? "solved" : "open";
         st.solvedBy = nowSolved ? defaultAuthor : null;
-        st.solvedAt = nowSolved ? nowIso() : null;
         st.updatedAt = nowIso();
-        saveLocal();
+        st.solvedAt = nowSolved ? st.updatedAt : null;
+        saveEdit({ action: "status", id: sid, at: st.updatedAt, status: st.status, author: defaultAuthor });
         renderDrawer();
         return;
       }
@@ -886,7 +955,7 @@
         state.threads = state.threads.filter(function (x) { return x.id !== did; });
         state.deletedIds = (state.deletedIds || []).concat([did]);
         if (activeThreadId === did) activeThreadId = null;
-        saveLocal();
+        saveEdit({ action: "delete", id: did, at: nowIso() });
         renderDrawer();
       }
     });
@@ -921,7 +990,7 @@
           updatedAt: ts,
         };
         state.threads.unshift(t);
-        saveLocal();
+        saveEdit({ action: "create", id: t.id, at: ts, anchor: t.anchor, reply: t.replies[0] });
         renderDrawer();
         return t;
       },

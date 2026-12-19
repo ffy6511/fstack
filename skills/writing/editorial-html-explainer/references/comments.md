@@ -20,11 +20,21 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
    - Multi-turn replies (`回复` button per thread), `解决 ✓` / `重新打开`, `删除`, and status filters (`未解决` / `已解决` / `全部`).
    - Replies authored by an Agent (`Antigravity`, `Claude`, `Codex`, `Gemini`, `GPT`, `Agent`, `Assistant`) automatically receive an accent wash and `· Agent` tag.
 4. **Saving & Agent Handoff**
-   - All edits auto-persist to guarded `localStorage` immediately.
-   - Clicking **保存到 HTML** writes the clean HTML (unwrapping transient `<mark>` tags, restoring clean `pre.mermaid` source from `data-mermaid-src`, and updating `<script id="editorial-comments-data">`) directly back to disk via File System Access API (`showSaveFilePicker`, caching the handle so subsequent saves overwrite in 1 click) with automatic `<a download>` fallback.
+   - Through the skill’s local review URL, sending a comment or reply, solving, reopening, or deleting a thread automatically updates the original HTML. Unsent text stays in the composer.
+   - Directly opening the file keeps the manual **保存到 HTML** action.
    - Clicking **复制给 Agent** copies a structured Markdown handoff of all open threads for instant pasting.
 
 ---
+
+## Saving modes
+
+**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session serves one trusted file on a random `127.0.0.1` port. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. It serves no other files.
+
+- The page sends ordered edits to `POST /comments`. The server reads the latest HTML from disk, applies the edits by thread and reply ID, and replaces only the JSON inside `#editorial-comments-data`. This preserves external prose edits, Agent replies, Mermaid sources, and review decisions. Review cards keep their own [save workflow](review-mode.md).
+- Wait for **评论已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, copy the pending comments before closing or reloading, then relaunch the file. A new URL has a separate session.
+- The page sends a heartbeat every minute. The server stops after 30 idle minutes. Refresh the review URL to see external edits. For an older generated page, replace its inline comment JS and CSS with the current assets, preserving its embedded JSON, before launching autosave.
+
+**Standalone HTML.** Opening the file directly or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
 
 ## Canonical Embedded JSON Schema
 
