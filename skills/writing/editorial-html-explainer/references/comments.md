@@ -9,17 +9,18 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 1. **划词评论 (Select to comment)**
    - Selecting text inside `<main>` opens a toolbar with five overlapping color dots, **复制** (`C`) and **评论** (`N`). Hover or focus the dots to expand them leftward. Touch screens show the expanded palette.
    - Click a dot or press `1–5` for yellow, green, blue, pink or purple. Select the same passage again to change its color. Click its mark to jump to the sidebar and choose **添加批注** to start a discussion.
-   - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) opens the **docked right-side annotation pane** alongside the article, highlights the selected passage inline, and focuses the draft composer at the top of the right pane.
+   - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) opens the **docked annotation pane** alongside the article, highlights the selected passage inline, and focuses the draft composer at the top of the pane.
    - Clicking `复制` or pressing `C` copies the selected text to the clipboard with instant confirmation.
-   - Also supports **全文评论** (`+ 全文评论` in the comment pane header, or `⌘⌥M` with no selection).
+   - Existing page-wide threads remain readable. Use **全文笔记** immediately to the right of **高亮与批注** for new document-wide notes. With no selection, `⌘⌥M` opens this notebook.
 2. **Inline Highlights & Bidirectional Jump**
    - Open threads highlight their anchored words in `<main>` with `<mark class="ed-hl" data-comment-id="…" data-status="open">`.
    - Solved threads keep a quiet dashed underline (`data-status="solved"`).
+   - Hover or focus a mark to preview the discussion or highlighted passage as plain text. The tooltip truncates at four lines with an ellipsis. Escape dismisses it.
    - Clicking a `<mark>` opens the docked **高亮与批注** pane and focuses that thread; clicking a thread's quote jumps smoothly to `<mark>` and flashes it.
    - If the anchored text was later rewritten or deleted by an Agent, the thread stays intact and displays `原文已删除「…」`.
 3. **Thread Lifecycle**
    - Multi-turn replies (`回复` button per thread), `解决 ✓` / `重新打开`, `删除`, and status filters (`全部` / `高亮` / `未解决` / `已解决`).
-   - Drag the left edge of either right pane or focus the divider and use the arrow keys. The directory and annotations share one locally saved width ratio.
+   - Open **设置** in the top bar and choose **右侧** or **底部** under **侧栏布局**. Drag the left or top edge or focus the divider and use the arrow keys. The directory, annotations and full notes share this position and remember the two sizes independently.
    - Click **删除** once to show **确认** on that button. Click again to delete. Escape or a click elsewhere cancels the confirmation.
    - **⌘Z** undoes and **⇧⌘Z** redoes the last highlight, color, comment, reply, status change or deletion. Ctrl works in place of ⌘. Text fields keep native undo. New edits clear redo. The two stacks last until reload and retain up to 100 edits. Changes made through undo and redo follow the active saving mode.
    - Replies authored by an Agent (`Antigravity`, `Claude`, `Codex`, `Gemini`, `GPT`, `Agent`, `Assistant`) automatically receive an accent wash and `· Agent` tag.
@@ -32,13 +33,22 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 
 ## Saving modes
 
-**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session serves one trusted file on a random `127.0.0.1` port. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. It serves no other files.
+**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session serves one trusted file on a random `127.0.0.1` port. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. The only companion file it accesses is the document’s Markdown notebook.
 
 - The page sends ordered edits to `POST /comments`. The server reads the latest HTML from disk, applies the edits by thread and reply ID, and replaces only the JSON inside `#editorial-comments-data`. This preserves external prose edits, Agent replies, Mermaid sources, and review decisions. Review cards keep their own [save workflow](review-mode.md).
 - Wait for **高亮与批注已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, copy the pending comments before closing or reloading, then relaunch the file. A new URL has a separate session.
 - The page sends a heartbeat every minute. The server stops after 30 idle minutes. Refresh the review URL to see external edits. For an older generated page, use the latest scaffold and inline comment assets, preserving the article, navigation targets and embedded JSON, before launching autosave. Restart servers using an older edit protocol before opening the updated page. Undo can remove a reply by ID, clear a color, or restore a deleted thread with its original ID.
 
 **Standalone HTML.** Opening the file directly or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
+
+## Full notes
+
+**全文笔记** opens a rich Markdown editor with an Agentero-style formatting bar. Select text to format it, expand the overflow menu for more commands, or switch to Markdown source at the bottom. In the rich editor, click a web link to open it in a new tab. Drag across the text to select it. Images use URLs. The Markdown download button exports the current draft. Notes stay out of thread counts, Agent handoffs and HTML exports.
+
+- The local server handles reads and writes through the same authenticated session at `POST /notes`. It derives `<stem>.notes.md` from the HTML path and creates it on the first nonempty edit. Opening an existing note leaves its bytes untouched. Wait for **已保存** before closing.
+- The browser caches pending edits locally. Use **重试保存** after a failed write. If the disk copy changed elsewhere, download the draft, check the download, then refresh to read the disk copy and merge your edits. Download pending edits before moving to a new server URL.
+- On a standalone page, notes stay in browser storage. Download Markdown to keep a separate file.
+- The inline bundle runs offline. To rebuild it after changing [editor.js](../scripts/notes/editor.js), run `npm install && npm run build` inside `scripts/notes`. Inline the updated `assets/notes.min.js` before `assets/comments.js`. Reading and serving the HTML require no Node installation.
 
 ## Canonical Embedded JSON Schema
 

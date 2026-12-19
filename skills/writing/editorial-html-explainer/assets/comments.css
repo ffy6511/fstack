@@ -1,4 +1,4 @@
-/* Directory and annotations use one reserved space beside the reading column. */
+/* Contents, annotations and notes share a resizable dock. */
 :root { --ed-drawer-w: min(380px, 44vw); }
 body.ed-dock-open .pe-reading { margin-right: var(--ed-drawer-w); }
 .ed-divider {
@@ -583,4 +583,148 @@ mark.ed-hl[data-ed-color].is-active {
   body.ed-dock-open .pe-reading { margin-right: 0; }
   .ed-sel-bar, .ed-composer-slot, .ed-drawer, .ed-dock-open .ed-divider { display: none !important; }
   mark.ed-hl { background: none !important; border-bottom: 1px dotted #999 !important; }
+}
+
+/* Hover preview, kept out of the article's text anchors and saved HTML. */
+.ed-preview {
+  position: fixed;
+  z-index: 42;
+  width: max-content;
+  max-width: min(340px, calc(100vw - 24px));
+  padding: 10px 13px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: 0 4px 18px rgb(0 0 0 / .15);
+  border-radius: 8px;
+  pointer-events: none;
+  font: 13px/1.6 var(--sans);
+  overflow-wrap: anywhere;
+}
+.ed-preview small { display: block; opacity: .76; font-size: 11px; margin-bottom: 3px; }
+.ed-preview span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  max-height: 6.4em;
+  white-space: pre-line;
+}
+
+/* Markdown note. Only the editor scrolls, leaving the tools in place. */
+#notes { overflow: hidden; }
+#notes [hidden] { display: none !important; }
+#notes .ed-drawer-head { padding: 9px 12px 9px 16px; gap: 4px; }
+#notes .ed-drawer-title { display: grid; flex: 1; }
+#notes .ed-drawer-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/1.5 var(--mono); color: var(--muted); }
+#notes button {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 30px; width: 30px; flex: none; border-radius: 6px; color: var(--body);
+}
+#notes button:hover, #notes button[aria-expanded=true] { background: var(--faint); color: var(--ink); }
+#notes button[aria-pressed=true] { color: var(--emphasis); background: var(--wash); }
+#notes button:focus-visible { outline-offset: -2px; }
+#notes button svg { width: 16px; height: 16px; stroke-width: 1.9; }
+.en-format, .en-visible, .en-head-tools, .en-bottom, .en-views, .en-address { display: flex; align-items: center; }
+.en-format, .en-address { padding: 4px 6px; border-bottom: 1px solid var(--hair); }
+.en-format { position: relative; z-index: 2; }
+.en-visible .en-gap { position: relative; margin-left: 11px; }
+.en-visible .en-gap::before {
+  content: ""; position: absolute; top: 7px; bottom: 7px; left: -6px; width: 1px; background: var(--hair);
+}
+.en-visible span { display: none; }
+.en-extra {
+  position: absolute; top: 100%; right: 5px; padding: 4px;
+  max-height: min(55dvh, 480px); overflow: auto; width: min(178px, calc(100% - 10px));
+  background: var(--paper); border: 1px solid var(--hair); border-radius: 10px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / .14);
+}
+#notes .en-extra button { width: 100%; justify-content: flex-start; gap: 9px; padding: 0 7px; font: 13px var(--sans); }
+.en-extra .en-gap:not(:first-child) { margin-top: 5px; border-top: 1px solid var(--hair); }
+.en-address input { flex: 1; min-width: 0; padding: 4px; font: 13px var(--sans); color: var(--ink); background: var(--paper); border: 0; }
+#notes .en-body { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.en-rich { position: relative; min-height: 100%; display: flex; flex-direction: column; }
+.en-rich.en-empty::before {
+  position: absolute; inset: 18px 17px auto; color: var(--muted); pointer-events: none;
+  content: "写下阅读笔记…"; font: 15px/1.8 var(--sans);
+}
+.en-rich .tiptap, .en-source {
+  padding: 18px 17px 60px; outline: none; border: 0; display: block; width: 100%; min-width: 0;
+  color: var(--ink); background: transparent; overflow-wrap: anywhere; text-align: left; resize: none;
+}
+.en-rich .tiptap { flex: 1; font: 15px/1.8 var(--sans); white-space: pre-wrap; white-space: break-spaces; }
+.en-source { height: 100%; font: 14px/1.75 var(--mono); tab-size: 2; }
+.en-rich .tiptap p { color: inherit; margin: 0 0 .65em; }
+.en-rich .tiptap :is(h1,h2,h3,h4,h5,h6) { margin: 1.05em 0 .45em; font: 700 16px/1.45 var(--sans); letter-spacing: -.01em; }
+.en-rich .tiptap h1 { font-size: 24px; }
+.en-rich .tiptap h2 { font-size: 20px; }
+.en-rich .tiptap h3 { font-size: 17px; }
+.en-rich .tiptap > :first-child { margin-top: 0; }
+.en-rich :is(ul,ol) { margin: .5em 0 .9em; padding-left: 1.45em; }
+.en-rich .tiptap li p { margin: 0; }
+.en-rich :is(li::marker,a) { color: var(--emphasis); }
+.en-rich a[href] { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.en-rich code { background: var(--faint); padding: .13em .28em; border-radius: 4px; }
+.en-rich pre { margin: .8em 0; padding: 10px; background: var(--faint); border-radius: 6px; overflow: auto; white-space: pre; }
+.en-rich pre code { font-size: inherit; padding: 0; }
+.en-rich blockquote { padding-left: 12px; margin: .8em 0; color: var(--muted); border-left: 3px solid var(--mid); }
+.en-rich mark { background: color-mix(in srgb, #facc15 35%, transparent); color: inherit; }
+.en-rich img { max-width: 100%; height: auto; }
+.en-rich ul[data-type=taskList] { list-style: none; padding-left: 0; }
+.en-rich ul[data-type=taskList] > li { display: flex; gap: 8px; align-items: start; }
+.en-rich ul[data-type=taskList] > li > div { flex: 1; min-width: 0; }
+.en-rich input[type=checkbox] { margin: 0; accent-color: var(--emphasis); cursor: pointer; }
+.en-rich .ProseMirror-selectednode { outline: 2px solid var(--emphasis); }
+.en-rich .tableWrapper { overflow: auto; }
+.en-rich td, .en-rich th { border: 1px solid var(--hair); padding: 5px; }
+.en-bottom { border-top: 1px solid var(--hair); gap: 7px; padding: 3px 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.en-count { margin-left: auto; white-space: nowrap; font-family: var(--mono); }
+.en-error { color: var(--rose); }
+@container(max-width: 240px) {
+  #notes .ed-drawer-head { padding: 7px; flex-wrap: wrap; }
+  #notes .ed-drawer-title { min-width: 68px; }
+  #notes .ed-drawer-title small, .en-count { display: none; }
+  .en-rich .tiptap, .en-source { padding-inline: 10px; }
+  .en-rich.en-empty::before { left: 10px; }
+}
+@media(max-width: 360px) { .mast .brand { font-size: 0; gap: 0; } }
+@media print { .ed-preview { display: none !important; } }
+
+/* The bottom dock spans the viewport. Reserve the full height at the end of
+   the document and in the scrollport for fragment and focus navigation. */
+:root:has(body.ed-dock-bottom) { scroll-padding-bottom: var(--ed-drawer-h); }
+body.ed-dock-bottom .pe-reading { margin-right: 0; padding-bottom: var(--ed-drawer-h); }
+.ed-dock-bottom .ed-drawer {
+  inset: auto 0 0;
+  width: auto;
+  height: var(--ed-drawer-h);
+  border-left: 0;
+  border-top: 1px solid var(--hair);
+}
+.ed-dock-bottom .ed-divider {
+  inset: auto 0 calc(var(--ed-drawer-h) - 6px);
+  width: auto;
+  height: 12px;
+  cursor: row-resize;
+}
+.ed-dock-bottom .ed-divider::before, .ed-dock-bottom .ed-divider::after {
+  top: 50%; transform: translateY(-50%);
+}
+.ed-dock-bottom .ed-divider::before { left: 0; bottom: auto; width: 100%; height: 2px; }
+.ed-dock-bottom .ed-divider::after { left: calc(50% - 18px); width: 36px; height: 4px; }
+.ed-dock-bottom.ed-resizing, .ed-dock-bottom.ed-resizing * { cursor: row-resize !important; }
+.ed-dock-bottom .ed-drawer-head, .ed-dock-bottom .railhead {
+  position: sticky; top: 0; z-index: 3; background: var(--paper);
+  padding-block: 6px; min-height: 46px;
+}
+.ed-dock-bottom .railhead { margin-bottom: 6px; }
+.ed-dock-bottom .ed-drawer-bar { padding-block: 6px; }
+.ed-dock-bottom .ed-drawer-foot { padding-block: 7px; }
+.ed-dock-bottom .en-extra { max-height: max(64px, calc(var(--ed-drawer-h) - 106px)); }
+@container (min-width: 570px) {
+  .ed-dock-bottom .ed-drawer-foot { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .ed-dock-bottom .ed-foot-btns { margin-left: auto; }
+  .ed-dock-bottom .ed-foot-note:empty { display: none; }
+}
+@media print {
+  body.ed-dock-bottom .pe-reading { padding-bottom: 0; }
 }

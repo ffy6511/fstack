@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve one editorial HTML file on loopback and apply comment edits to its JSON."""
+"""Serve one local explainer, its embedded annotations and its Markdown note."""
 
 import argparse
 import json
@@ -125,19 +125,43 @@ def write_edits(path, edits):
     for edit in edits:
         apply_edit(data, edit)
     payload = json.dumps(data, ensure_ascii=False, indent=2).replace("<", "\\u003c")
+    replace_file(path, original, original[:start] + b"\n" + payload.encode() + b"\n" + original[end:])
+
+
+def replace_file(path, original, content):
     tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     temp = Path(tmp.name)
     try:
         with tmp:
-            tmp.write(original[:start])
-            tmp.write(b"\n" + payload.encode() + b"\n")
-            tmp.write(original[end:])
-        temp.chmod(stat.S_IMODE(path.stat().st_mode))
-        if path.read_bytes() != original:
-            raise ValueError("Document changed during save")
-        os.replace(temp, path)
+            tmp.write(content)
+        if original is None:
+            os.link(temp, path)
+        else:
+            temp.chmod(stat.S_IMODE(path.stat().st_mode))
+            if path.read_bytes() != original:
+                raise ValueError("Document changed during save")
+            os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def note_request(document, request):
+    """The client supplies text only. Never overwrite a changed sidecar."""
+    path = document.with_suffix(".notes.md")
+    if path.is_symlink():
+        raise ValueError("Expected a regular note")
+    original = path.read_bytes() if path.exists() else None
+    text = (original or b"").decode("utf-8")
+    if request == {}:
+        return json.dumps({"markdown": text}, ensure_ascii=False).encode("utf-8")
+    markdown = request["markdown"]
+    if not isinstance(markdown, str):
+        raise ValueError("Invalid note")
+    if markdown != text:
+        if request["base"] != text:
+            raise ValueError("Note changed during editing")
+        replace_file(path, original, markdown.encode("utf-8"))
+    return b""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -146,12 +170,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # The URL contains a private session token.
 
-    def respond(self, status, body=b""):
+    def respond(self, status, body=b"", content_type="text/html; charset=utf-8"):
         self.send_response(status)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -173,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("Origin") != "http://" + server.host or
                 self.headers.get("X-Editorial-Token") != server.token):
             return self.respond(403)
-        if self.path not in ("/ping", "/comments"):
+        if self.path not in ("/ping", "/comments", "/notes"):
             return self.respond(404)
         server.last_seen = time.monotonic()
         if self.path == "/ping":
@@ -184,14 +208,18 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= MAX_BODY:
                 return self.respond(413)
-            edits = json.loads(self.rfile.read(size))
+            payload = json.loads(self.rfile.read(size))
+            result = b""
             with server.lock:
-                write_edits(server.document, edits)
+                if self.path == "/notes":
+                    result = note_request(server.document, payload)
+                else:
+                    write_edits(server.document, payload)
         except (ValueError, KeyError, TypeError, RecursionError):
             return self.respond(409)
         except OSError:
             return self.respond(500)
-        self.respond(204)
+        self.respond(200 if result else 204, result, "application/json; charset=utf-8")
 
 
 def make_server(path):

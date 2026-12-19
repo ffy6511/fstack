@@ -244,10 +244,9 @@
     }
     .tools { gap: 4px; color: var(--body); margin-left: auto; flex-shrink: 0; }
     .tools .icon[aria-expanded="true"] { color: var(--emphasis); background: var(--wash); }
-    [data-theme="dark"] .moon, [data-theme="light"] .sun { display: none; }
-    .preset-group { position: relative; }
+    .preset-group, .settings-group { position: relative; }
     #preset-toggle { color: var(--emphasis); }
-    #preset-list {
+    #preset-list, #settings-list {
       position: absolute;
       top: calc(100% + 8px);
       right: -8px;
@@ -258,6 +257,24 @@
       border-radius: 12px;
       box-shadow: 0 8px 28px rgb(0 0 0 / .13);
       animation: appear .16s var(--ease);
+    }
+    #settings-list { width: min(262px, calc(100vw - 32px)); padding: 4px 12px; }
+    .setting-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 0; color: var(--ink); font: 500 13px/1.4 var(--sans);
+    }
+    .setting-row + .setting-row { border-top: 1px solid var(--hair); }
+    .setting-choices {
+      display: flex; gap: 2px; padding: 3px; background: var(--faint); border-radius: 9px;
+    }
+    .setting-choices button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 7px 10px; border-radius: 6px; color: var(--muted); white-space: nowrap;
+    }
+    .setting-choices .ico { width: 15px; height: 15px; stroke-width: 1.8; }
+    .setting-choices button:hover { color: var(--ink); }
+    .setting-choices button[aria-pressed="true"] {
+      color: var(--emphasis); background: var(--paper); box-shadow: 0 1px 4px rgb(0 0 0 / .12);
     }
     #preset-list button {
       display: flex;
@@ -421,7 +438,7 @@
       margin-top: 16px;
     }
     .meta span + span:before { content: "·"; margin-right: 18px; }
-    .meta a, .margin a { color: var(--emphasis); font-size: 13px; }
+    .meta a, .margin a { color: var(--emphasis); font-size: inherit; }
     .jumps { display: flex; gap: 18px; margin-left: auto; }
     .meta .jumps:before { display: none; }
 
@@ -924,7 +941,7 @@
       <span class="product">{{SHORT_TITLE}}</span>
       <div class="tools">
         <div class="preset-group">
-          <button type="button" class="icon" id="preset-toggle" title="主题" aria-label="主题" aria-expanded="false" aria-controls="preset-list">
+          <button type="button" class="icon" id="preset-toggle" title="配色预设" aria-label="配色预设" aria-expanded="false" aria-controls="preset-list">
             <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c2.1 0 2.6-1.8 1.5-3.1-1.3-1.6-.3-3.9 1.8-3.9H18c2 0 3-1.3 3-3 0-4.4-4-8-9-8Z"/><g fill="currentColor" stroke="none"><circle cx="7" cy="12" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="13.5" cy="7" r="1.2"/><circle cx="17" cy="10" r="1.2"/></g></svg>
           </button>
           <div id="preset-list" role="group" aria-label="主题预设" hidden>
@@ -945,10 +962,30 @@
         <button type="button" class="icon" id="comments-toggle" aria-controls="annotations" aria-expanded="false" aria-label="高亮与批注" title="高亮与批注">
           <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 3 6 6-10 10-6-6L15 3Zm-8 12-4 4 1 1h4l2-2M14 21h7"/></svg>
         </button>
-        <button type="button" class="icon" id="theme" title="切换深浅模式" aria-label="切换深浅模式">
-          <svg class="ico moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>
-          <svg class="ico sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>
+        <button type="button" class="icon" id="notes-toggle" aria-controls="notes" aria-expanded="false" aria-label="全文笔记" title="全文笔记">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="3" width="16" height="18" rx="2"/><path d="M3 7h4M3 12h4M3 17h4M10 8h7M10 12h7M10 16h4"/></svg>
         </button>
+        <div class="settings-group">
+          <button type="button" class="icon" id="settings-toggle" title="设置" aria-label="设置" aria-expanded="false" aria-controls="settings-list">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.39 8.94 19.73 9.93 22.19 10.20 22.19 13.80 19.73 14.07 19.39 15.06 18.93 16.00 20.48 17.94 17.94 20.48 16.00 18.93 15.06 19.39 14.07 19.73 13.80 22.19 10.20 22.19 9.93 19.73 8.94 19.39 8.00 18.93 6.06 20.48 3.52 17.94 5.07 16.00 4.61 15.06 4.27 14.07 1.81 13.80 1.81 10.20 4.27 9.93 4.61 8.94 5.07 8.00 3.52 6.06 6.06 3.52 8.00 5.07 8.94 4.61 9.93 4.27 10.20 1.81 13.80 1.81 14.07 4.27 15.06 4.61 16.00 5.07 17.94 3.52 20.48 6.06 18.93 8.00Z"/><circle cx="12" cy="12" r="3.3"/></svg>
+          </button>
+          <div id="settings-list" role="group" aria-label="阅读设置" hidden>
+            <div class="setting-row" role="group" aria-label="侧栏布局">
+              <span>侧栏布局</span>
+              <div class="setting-choices">
+                <button type="button" data-dock-position="right" aria-pressed="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>右侧</button>
+                <button type="button" data-dock-position="bottom" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/></svg>底部</button>
+              </div>
+            </div>
+            <div class="setting-row" role="group" aria-label="明暗主题">
+              <span>明暗主题</span>
+              <div class="setting-choices">
+                <button type="button" data-theme-mode="light" aria-pressed="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>浅色</button>
+                <button type="button" data-theme-mode="dark" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>深色</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
     <div id="progress" class="pe-progress-bar"></div>
@@ -1067,6 +1104,9 @@
       const next = mode === "dark" ? "dark" : "light";
       const changed = root.dataset.theme !== next;
       root.dataset.theme = next;
+      $$("[data-theme-mode]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.themeMode === next));
+      });
       if (persist) safeSet("ed-theme-v1", root.dataset.theme);
       syncActiveEqColor();
       if (changed) window.__renderMermaid?.();
@@ -1079,35 +1119,40 @@
     mediaDark.addEventListener("change", (e) => {
       if (!hostSynced && !safeGet("ed-theme-v1")) applyTheme(e.matches ? "dark" : "light", false);
     });
-    const themeBtn = $("#theme");
-    if (themeBtn) {
-      themeBtn.addEventListener("click", () => {
-        applyTheme(root.dataset.theme === "light" ? "dark" : "light", true);
+    $$("[data-theme-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeMode, true));
+    });
+    function topbarList(id) {
+      const toggle = $("#" + id + "-toggle");
+      const list = $("#" + id + "-list");
+      const group = toggle.parentElement;
+      function show(open) {
+        list.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+      }
+      function close() {
+        show(false);
+        toggle.focus({ preventScroll: true });
+      }
+      toggle.addEventListener("click", () => show(list.hidden));
+      const dismiss = (e) => { if (!group.contains(e.target)) show(false); };
+      document.addEventListener("click", dismiss);
+      document.addEventListener("focusin", dismiss);
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !list.hidden) {
+          e.preventDefault();
+          close();
+        }
       });
+      return close;
     }
-    const presetToggle = $("#preset-toggle");
-    const presetList = $("#preset-list");
-    function showPresets(open) {
-      presetList.hidden = !open;
-      presetToggle.setAttribute("aria-expanded", String(open));
-    }
-    presetToggle.addEventListener("click", () => showPresets(presetList.hidden));
+    const closePresets = topbarList("preset");
+    topbarList("settings");
     $$("[data-preset-btn]").forEach((btn) => {
       btn.addEventListener("click", () => {
         applyPreset(btn.dataset.presetBtn, true);
-        showPresets(false);
-        presetToggle.focus({ preventScroll: true });
+        closePresets();
       });
-    });
-    document.addEventListener("click", (e) => {
-      if (!e.target.closest(".preset-group")) showPresets(false);
-    });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !presetList.hidden) {
-        e.preventDefault();
-        showPresets(false);
-        presetToggle.focus({ preventScroll: true });
-      }
     });
 
     // Agentero host bridge (when opened inside Agentero's sandboxed HTML preview)
@@ -1439,6 +1484,6 @@
   })();
   </script>
 
-  <!-- Inline assets/comments.js here when generating a standalone page -->
+  <!-- Inline assets/notes.min.js, then assets/comments.js in separate script elements here. -->
 </body>
 </html>

@@ -14,7 +14,7 @@ Adopted from Agentero's `paper-html-explainer` design system + Agentero's `tweak
 
 ## Three Switchable Theme Presets (`data-preset` × `data-theme`)
 
-Users open the palette icon `#preset-toggle` and choose a preset from `#preset-list` (`[data-preset-btn]`) and light/dark via `#theme` in the sticky topbar. Choice persists in guarded `localStorage` (`ed-preset-v1`, `ed-theme-v1`), while still honoring `agentero:theme` postMessage sync when embedded inside Agentero.
+Users open the palette icon `#preset-toggle` and choose a preset from `#preset-list` (`[data-preset-btn]`) and light/dark via `#settings-toggle` in the sticky topbar. Choice persists in guarded `localStorage` (`ed-preset-v1`, `ed-theme-v1`), while still honoring `agentero:theme` postMessage sync when embedded inside Agentero.
 
 | Preset | Mode | `--paper` | `--ink` | `--brand` / `--primary` | Feel |
 | --- | --- | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ Shared restrained semantic tones (for callouts, equation terms, comment states, 
 
 ```
 header.pe-topbar (sticky, 62px)
-  brand | product title | theme palette | contents | annotations | light/dark
+  brand | product title | theme palette | contents | annotations | full notes | settings
   #progress (2px reading bar)
 
 aside#directory.rail.pe-toc.ed-drawer (one nav, hidden initially)
@@ -43,11 +43,14 @@ div.pe-reading
   div.layout.pe-layout > main.pe-main (up to 880px, container-type: inline-size)
   footer.line
 aside#annotations.ed-drawer (mounted by comments.js)
+aside#notes.ed-drawer (editor loads on first open)
 ```
 
-- Keep all four icons visible at every width with accessible names and tooltips. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
-- Contents and annotations share one right-side slot under the topbar. Only one pane opens at a time. `.ed-dock-open` reserves its width on `.pe-reading` so the article and footer stay visible. Keep `#directory` as an aside. Only zoom previews use modal dialogs.
-- Drag the shared vertical separator or focus it and press Left or Right to resize the pane. Both views use the same viewport fraction, saved locally for the current origin. The article and pane each retain a minimum readable width.
+- Keep all five icons visible at every width with accessible names and tooltips. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
+- Contents, annotations and full notes share one dock on the right or across the bottom. Only one pane opens at a time. Reserve the right width or bottom height on `.pe-reading` and account for the bottom pane in scroll padding. Keep `#directory` as an aside. Only zoom previews use modal dialogs.
+- Keep a single settings list in the topbar. Its two rows contain **侧栏布局** (右侧 or 底部) and **明暗主题** (浅色 or 深色). Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Save one shared dock position, a width ratio and a separate height ratio for the current origin.
+- Preserve the reading position when the dock moves or changes size. Keep the active line above the bottom divider. Anchor the selection or clicked mark first, then a character or figure near the upper third of the reading area. Respect page boundaries and explicit navigation.
+- Inline links inherit the surrounding font size, including inside `.margin` and `.meta`. Use color and underline for emphasis.
 - Container queries adapt the article and sidebar as the available width changes. The directory tracks the current section and article and expands the active section’s `.sub` links.
 
 ## Page Spine (Explainer)

@@ -182,7 +182,6 @@
       '<div class="ed-drawer-head">' +
         '<div class="ed-drawer-title"><strong>高亮与批注</strong><span data-ed-count>0 未解决</span></div>' +
         '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
-          '<button type="button" class="ed-btn" data-ed-page-comment>+ 全文评论</button>' +
           '<button type="button" class="icon" data-ed-close aria-label="关闭高亮与批注">' +
             '<svg class="ico" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></svg>' +
           '</button>' +
@@ -239,58 +238,221 @@
     var feedbackEl = drawer.querySelector("[data-ed-feedback]");
     var saveBtn = drawer.querySelector("[data-ed-save]");
 
-    // Both views use the same divider. Store the share, not a pixel width.
+    var noteBtn = document.getElementById("notes-toggle");
+    var notes = document.createElement("aside");
+    notes.id = "notes";
+    notes.className = "ed-drawer";
+    notes.setAttribute("aria-label", "全文笔记");
+    notes.hidden = true;
+    document.body.appendChild(notes);
+    var notebook;
+    var activePane = null;
+    // All views share the same dock. Remember each orientation's size separately.
+    var dockKey = "ed-dock-position-v1";
+    var bottom = safeGet(dockKey) === "bottom";
+    var widthKey = "ed-dock-ratio-v1", heightKey = "ed-dock-height-v1";
+    var widthRatio = Number(safeGet(widthKey)) || null;
+    var heightRatio = Number(safeGet(heightKey)) || null;
     var divider = document.createElement("div");
     divider.className = "ed-divider";
     divider.tabIndex = 0;
     divider.setAttribute("role", "separator");
-    divider.setAttribute("aria-orientation", "vertical");
-    divider.setAttribute("aria-label", "调整右栏宽度");
-    divider.title = "拖动调整右栏宽度，也可使用左右方向键";
     document.body.appendChild(divider);
-    var ratioKey = "ed-dock-ratio-v1";
-    var ratio = Number(safeGet(ratioKey)) || null;
     var drag = null;
+    var positions = document.querySelectorAll("[data-dock-position]");
+    function showPosition() {
+      positions.forEach(function (button) {
+        button.setAttribute("aria-pressed", String((button.dataset.dockPosition === "bottom") === bottom));
+      });
+    }
+    showPosition();
+    positions.forEach(function (button) {
+      button.addEventListener("click", function () {
+        var next = button.dataset.dockPosition === "bottom";
+        if (next === bottom) return;
+        var point = activePane && readingPosition();
+        bottom = next;
+        safeSet(dockKey, button.dataset.dockPosition);
+        showPosition();
+        layoutDock();
+        if (point) restoreReading(point);
+      });
+    });
+    function layoutDock() {
+      document.body.classList.toggle("ed-dock-bottom", bottom && !!activePane);
+      if (!activePane) return;
+      divider.setAttribute("aria-controls", activePane.id);
+      divider.setAttribute("aria-orientation", bottom ? "horizontal" : "vertical");
+      divider.setAttribute("aria-label", bottom ? "调整底栏高度" : "调整右栏宽度");
+      divider.title = bottom ? "拖动或按上下方向键调整高度" : "拖动或按左右方向键调整宽度";
+      sizeDock();
+    }
+    function readingBottom() {
+      return activePane && bottom ? activePane.getBoundingClientRect().top : innerHeight;
+    }
+    // Keep one reading point across repeated toggles and divider moves. Reuse
+    // it only while the reader is at the scroll position we last restored.
+    var readingPoint;
+    function readingPosition(mark) {
+      var selection = window.getSelection();
+      var selected = selection && !selection.isCollapsed && main.contains(selection.anchorNode) &&
+        main.contains(selection.focusNode) && selection.rangeCount;
+      if (!mark && !selected && readingPoint && readingPoint.scroll === scrollY &&
+          Math.abs(readingPoint.measure() - readingPoint.lastY) < 1) return readingPoint;
+
+      var root = document.documentElement;
+      if (!mark && !selected && scrollY <= 0) return { edge: "top" };
+      if (!mark && !selected && scrollY + root.clientHeight >= root.scrollHeight - 1) return { edge: "bottom" };
+
+      function pin(target, fraction) {
+        function measure() {
+          var rect = target.getBoundingClientRect();
+          return rect.top + rect.height * fraction;
+        }
+        return { measure: measure, y: measure() };
+      }
+      function textPoint(range) {
+        if (!range || !main.contains(range.startContainer)) return null;
+        var node = range.startContainer;
+        if (node.nodeType !== Node.TEXT_NODE || !node.length) return null;
+        var offset = Math.min(range.startOffset, node.length - 1);
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 1);
+        var rect = range.getBoundingClientRect();
+        if (!rect.height || rect.top < bar || rect.bottom > innerHeight) return null;
+        var point = pin(range, .5);
+        // Highlighting splits and merges text nodes. Keep the character offset
+        // in its enclosing paragraph so a cancelled draft stays in place too.
+        if (selected || mark) {
+          var block = node.parentElement.closest("p, li, dd, dt, td, th, figcaption, h1, h2, h3, article") || main;
+          var entry = collectTextNodes(block).nodes.find(function (part) { return part.node === node; });
+          if (entry) {
+            var index = entry.start + offset;
+            point.measure = function () {
+              var part = collectTextNodes(block).nodes.find(function (n) { return n.end > index; });
+              if (!part) return NaN;
+              range.setStart(part.node, index - part.start);
+              range.setEnd(part.node, index - part.start + 1);
+              var bounds = range.getBoundingClientRect();
+              return bounds.top + bounds.height / 2;
+            };
+          }
+        }
+        return point;
+      }
+      var header = document.querySelector(".pe-topbar");
+      var bar = header ? header.getBoundingClientRect().bottom : 0;
+      if (selected) {
+        var chosen = textPoint(selection.getRangeAt(0).cloneRange());
+        if (chosen) return chosen;
+      }
+      if (mark) {
+        var marked = document.createRange();
+        marked.setStart(mark.firstChild, 0);
+        return textPoint(marked) || pin(mark, 0);
+      }
+
+      var bounds = main.getBoundingClientRect();
+      var x = bounds.left + bounds.width / 2;
+      var y = bar + (readingBottom() - bar) / 3;
+      var hit = document.elementFromPoint(x, y);
+      if (!hit || !main.contains(hit)) return null;
+      var figure = hit.closest("figure, .mermaid, img, video, svg, canvas");
+      if (figure && !hit.closest("figcaption")) {
+        var box = figure.getBoundingClientRect();
+        if (box.height) return pin(figure, (y - box.top) / box.height);
+      }
+      // A DOM range follows the same character even when its paragraph wraps.
+      for (var dy of [0, 24, -24, 52, -52]) {
+        var range = null;
+        if (document.caretPositionFromPoint) {
+          var pos = document.caretPositionFromPoint(x, y + dy);
+          if (pos) {
+            range = document.createRange();
+            range.setStart(pos.offsetNode, pos.offset);
+          }
+        } else if (document.caretRangeFromPoint) {
+          range = document.caretRangeFromPoint(x, y + dy);
+        }
+        var point = textPoint(range);
+        if (point && Math.abs(point.y - y) < 72) return point;
+      }
+      var rect = hit.getBoundingClientRect();
+      return rect.height ? pin(hit, (y - rect.top) / rect.height) : null;
+    }
+    function restoreReading(point) {
+      readingPoint = null;
+      if (!point) return;
+      // Keep the focus line above a newly raised bottom divider.
+      var targetY = point.edge ? 0 : Math.min(point.y, readingBottom() - 24);
+      var top = point.edge === "top" ? 0 : point.edge === "bottom"
+        ? document.documentElement.scrollHeight : scrollY + (point.measure() - targetY);
+      window.scrollTo({ top: top, behavior: "instant" });
+      if (!point.edge) {
+        point.lastY = targetY;
+        point.scroll = scrollY;
+        readingPoint = point;
+      }
+    }
     function sizeDock(requested) {
-      var width = document.documentElement.clientWidth;
-      if (!width) return;
-      var min = Math.min(248, width * .42);
-      var max = Math.min(width * .6, width - Math.min(360, width * .46));
-      var preferred = ratio ? ratio * width : Math.min(380, width * .44);
+      var root = document.documentElement;
+      var header = document.querySelector(".pe-topbar");
+      var available = bottom ? root.clientHeight - (header ? header.offsetHeight : 0) : root.clientWidth;
+      if (available <= 0) return;
+      var point = requested == null ? null : readingPosition();
+      var min = bottom ? Math.min(236, available * .5) : Math.min(248, available * .42);
+      var max = bottom ? Math.min(available * .65, available - Math.min(220, available * .42))
+        : Math.min(available * .6, available - Math.min(360, available * .46));
+      var ratio = bottom ? heightRatio : widthRatio;
+      var preferred = ratio ? ratio * available : bottom ? Math.min(420, available * .42) : Math.min(380, available * .44);
       var px = Math.max(min, Math.min(max, requested == null ? preferred : requested));
-      if (requested != null) ratio = px / width;
-      document.body.style.setProperty("--ed-drawer-w", px + "px");
-      divider.setAttribute("aria-valuemin", Math.round(min * 100 / width));
-      divider.setAttribute("aria-valuemax", Math.round(max * 100 / width));
-      divider.setAttribute("aria-valuenow", Math.round(px * 100 / width));
+      if (requested != null) {
+        if (bottom) heightRatio = px / available;
+        else widthRatio = px / available;
+      }
+      if (bottom) root.style.setProperty("--ed-drawer-h", px + "px");
+      else document.body.style.setProperty("--ed-drawer-w", px + "px");
+      divider.setAttribute("aria-valuemin", Math.round(min * 100 / available));
+      divider.setAttribute("aria-valuemax", Math.round(max * 100 / available));
+      divider.setAttribute("aria-valuenow", Math.round(px * 100 / available));
+      divider.setAttribute("aria-valuetext", Math.round(px) + " 像素");
+      if (point) restoreReading(point);
+    }
+    function saveSize() {
+      var ratio = bottom ? heightRatio : widthRatio;
+      if (ratio) safeSet(bottom ? heightKey : widthKey, String(ratio));
+    }
+    function paneSize() {
+      var box = activePane.getBoundingClientRect();
+      return bottom ? box.height : box.width;
     }
     divider.addEventListener("pointerdown", function (e) {
       if (drag || !e.isPrimary || e.button !== 0) return;
       e.preventDefault();
       hideSelBar();
-      var pane = drawer.hidden ? directory : drawer;
-      drag = { id: e.pointerId, x: e.clientX, width: pane.getBoundingClientRect().width };
+      drag = { id: e.pointerId, start: bottom ? e.clientY : e.clientX, size: paneSize() };
       divider.setPointerCapture(e.pointerId);
       document.body.classList.add("ed-resizing");
     });
     divider.addEventListener("pointermove", function (e) {
-      if (drag && drag.id === e.pointerId) sizeDock(drag.width + drag.x - e.clientX);
+      if (drag && drag.id === e.pointerId) sizeDock(drag.size + drag.start - (bottom ? e.clientY : e.clientX));
     });
     divider.addEventListener("lostpointercapture", function (e) {
       if (!drag || e.pointerId !== drag.id) return;
       drag = null;
       document.body.classList.remove("ed-resizing");
-      if (ratio) safeSet(ratioKey, String(ratio));
+      saveSize();
     });
     divider.addEventListener("keydown", function (e) {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      var grow = bottom ? "ArrowUp" : "ArrowLeft";
+      var shrink = bottom ? "ArrowDown" : "ArrowRight";
+      if (e.key !== grow && e.key !== shrink) return;
       e.preventDefault();
-      var pane = drawer.hidden ? directory : drawer;
-      sizeDock(pane.getBoundingClientRect().width + (e.key === "ArrowLeft" ? 16 : -16));
-      safeSet(ratioKey, String(ratio));
+      sizeDock(paneSize() + (e.key === grow ? 16 : -16));
+      saveSize();
     });
     window.addEventListener("resize", function () {
-      if (document.body.classList.contains("ed-dock-open")) sizeDock();
+      if (activePane) sizeDock();
     });
 
     function cancelDelete() {
@@ -396,13 +558,78 @@
         mark.setAttribute("data-comment-id", thread.id);
         mark.setAttribute("data-status", thread.status || "open");
         if (COLORS.includes(thread.color)) mark.dataset.edColor = thread.color;
-        mark.setAttribute("title", "查看批注（" + (thread.replies ? thread.replies.length : 0) + " 条）");
+        mark.tabIndex = 0;
+        mark.setAttribute("role", "button");
         target.parentNode.insertBefore(mark, target);
         mark.appendChild(target);
       }
     }
 
+    var preview = document.createElement("div");
+    preview.id = "ed-preview";
+    preview.className = "ed-preview";
+    preview.setAttribute("role", "tooltip");
+    preview.innerHTML = "<small></small><span></span>";
+    preview.hidden = true;
+    document.body.appendChild(preview);
+    var hovered = null, hoverTimer;
+    function hidePreview() {
+      clearTimeout(hoverTimer);
+      preview.hidden = true;
+      if (hovered) hovered.removeAttribute("aria-describedby");
+      hovered = null;
+    }
+    function showPreview(mark, pointer) {
+      var t = state.threads.find(function (item) { return item.id === mark.dataset.commentId; });
+      if (!t || !mark.isConnected || !selBar.hidden || !window.getSelection().isCollapsed) return;
+      var replies = t.replies || [];
+      preview.firstChild.textContent = replies.length
+        ? (t.status === "solved" ? "已解决" : "批注") + (replies.length > 1 ? " · " + (replies.length - 1) + " 条回复" : "")
+        : (COLOR_NAMES[COLORS.indexOf(t.color)] || "") + "色高亮";
+      preview.lastChild.textContent = replies.length
+        ? replies.map(function (r) { return r.text; }).join("\n") : t.anchor.quote;
+      var rects = Array.from(mark.getClientRects());
+      var rect = rects.find(function (r) {
+        return pointer && pointer.clientY >= r.top && pointer.clientY <= r.bottom;
+      }) || rects[0];
+      if (!rect) return;
+      preview.hidden = false;
+      mark.setAttribute("aria-describedby", preview.id);
+      var center = pointer ? pointer.clientX : rect.left + rect.width / 2;
+      preview.style.left = Math.max(12, Math.min(innerWidth - preview.offsetWidth - 12, center - preview.offsetWidth / 2)) + "px";
+      var above = rect.top - preview.offsetHeight - 8;
+      preview.style.top = Math.max(6, above > 64 ? above : Math.min(rect.bottom + 8, readingBottom() - preview.offsetHeight - 6)) + "px";
+    }
+    main.addEventListener("pointerover", function (e) {
+      var mark = e.target.closest("mark.ed-hl");
+      if (!mark || e.pointerType === "touch" || e.buttons || mark === hovered) return;
+      hidePreview();
+      hovered = mark;
+      hoverTimer = setTimeout(function () { showPreview(mark, e); }, 200);
+    });
+    main.addEventListener("pointerout", function (e) {
+      if (hovered && !hovered.contains(e.relatedTarget)) hidePreview();
+    });
+    main.addEventListener("focusin", function (e) {
+      if (!e.target.matches("mark.ed-hl")) return;
+      hidePreview();
+      hovered = e.target;
+      showPreview(hovered);
+    });
+    main.addEventListener("focusout", hidePreview);
+    document.addEventListener("pointerdown", hidePreview, true);
+    window.addEventListener("scroll", hidePreview, true);
+    window.addEventListener("resize", hidePreview);
+    window.addEventListener("blur", hidePreview);
+    main.addEventListener("keydown", function (e) {
+      if (e.target.matches("mark.ed-hl") && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        openDrawer(e.target.dataset.commentId, e.target);
+      }
+    });
+
     function applyHighlights() {
+      hidePreview();
       unwrapMarks(main);
       state.threads.forEach(function (t) {
         if (!t.anchor || t.anchor.type !== "text") {
@@ -640,21 +867,32 @@
       }).join("");
     }
 
-    function setDock(panel) {
+    function setDock(panel, mark) {
+      var point = !!panel !== !!activePane ? readingPosition(mark) : null;
       cancelDelete();
-      if (panel) {
-        divider.setAttribute("aria-controls", panel.id);
-        sizeDock();
+      hidePreview();
+      if (activePane === notes && panel !== notes) notebook.flush();
+      activePane = panel;
+      notes.hidden = panel !== notes;
+      if (noteBtn) noteBtn.setAttribute("aria-expanded", String(panel === notes));
+      if (panel === notes && !notebook) {
+        notebook = global.mountEditorialNotes({
+          panel: notes, post: session ? post : null, filename: currentFileName(),
+          close: function () { setDock(null); }
+        });
       }
       drawer.hidden = panel !== drawer;
       if (directory) directory.hidden = panel !== directory;
       if (triggerBtn) triggerBtn.setAttribute("aria-expanded", String(panel === drawer));
       if (indexBtn) indexBtn.setAttribute("aria-expanded", String(panel === directory));
       document.body.classList.toggle("ed-dock-open", !!panel);
+      layoutDock();
+      if (point) restoreReading(point);
+      if (panel === notes) notebook.open();
       hideSelBar();
     }
-    function openDrawer(focusThreadId) {
-      setDock(drawer);
+    function openDrawer(focusThreadId, mark) {
+      setDock(drawer, mark);
       if (!focusThreadId) return;
       activeThreadId = focusThreadId;
       var thread = state.threads.find(function (x) { return x.id === focusThreadId; });
@@ -832,15 +1070,16 @@
     // 6. Clean HTML saveback & Copy-for-Agent
     function buildCleanHtml() {
       var clone = document.documentElement.cloneNode(true);
+      clone.style.removeProperty("--ed-drawer-h");
       var cloneBody = clone.querySelector("body");
       if (cloneBody) {
-        cloneBody.classList.remove("ed-dock-open", "ed-resizing");
+        cloneBody.classList.remove("ed-dock-open", "ed-dock-bottom", "ed-resizing");
         cloneBody.style.removeProperty("--ed-drawer-w");
       }
-      clone.querySelectorAll("#directory, #preset-list").forEach(function (el) { el.hidden = true; });
+      clone.querySelectorAll("#directory, #preset-list, #settings-list").forEach(function (el) { el.hidden = true; });
       clone.querySelectorAll(".tools [aria-expanded]").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
       // Remove comment runtime overlays from clone
-      clone.querySelectorAll(".ed-sel-bar, .ed-composer-slot, #annotations, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
+      clone.querySelectorAll(".ed-sel-bar, .ed-composer-slot, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
       // Unwrap inline marks in clone so saved HTML text stays clean
       unwrapMarks(clone);
       // Restore clean Mermaid source so next load re-renders crisply
@@ -1005,6 +1244,8 @@
     });
     document.addEventListener("keydown", function (e) {
       if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .diagram-lb.is-open")) return;
+      if (e.key === "Escape" && !preview.hidden) { hidePreview(); return; }
+      if (notes.contains(e.target) && e.key !== "Escape") return;
       if (!isEditableTarget(e.target) && (e.metaKey || e.ctrlKey) && !e.altKey &&
           e.key.toLowerCase() === "z") {
         if ((e.shiftKey ? redoStack : undoStack).length) {
@@ -1019,13 +1260,14 @@
         else if (!drawer.hidden && !composer.hidden) closeComposer();
         else if (directory && !directory.hidden) setDock(null);
         else if (!drawer.hidden) closeDrawer();
+        else if (!notes.hidden) setDock(null);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.altKey && (e.key === "m" || e.key === "M")) {
         e.preventDefault();
         var capM = captureSelectionAnchor();
         if (capM) openComposer(capM.anchor);
-        else openComposer({ type: "page", sectionId: null, quote: "" });
+        else setDock(notes);
         return;
       }
       if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1080,9 +1322,7 @@
       });
     }
     drawer.querySelector("[data-ed-close]").addEventListener("click", closeDrawer);
-    drawer.querySelector("[data-ed-page-comment]").addEventListener("click", function () {
-      openComposer({ type: "page", sectionId: null, quote: "" });
-    });
+    if (noteBtn) noteBtn.addEventListener("click", function () { setDock(notes.hidden ? notes : null); });
     drawer.querySelectorAll("[data-ed-filter]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activeFilter = btn.getAttribute("data-ed-filter") || "open";
@@ -1109,7 +1349,7 @@
       if (!mark || !window.getSelection().isCollapsed) return;
       e.preventDefault();
       var id = mark.getAttribute("data-comment-id");
-      if (id) openDrawer(id);
+      if (id) openDrawer(id, mark);
     });
 
     // Delegate actions inside drawer list
