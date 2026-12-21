@@ -45,6 +45,7 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 
 **全文笔记** opens a rich Markdown editor with an Agentero-style formatting bar. Select text to format it, expand the overflow menu for more commands, or switch to Markdown source at the bottom. In the rich editor, click a web link to open it in a new tab. Drag across the text to select it. Images use URLs. The Markdown download button exports the current draft. Notes stay out of thread counts, Agent handoffs and HTML exports.
 
+- Three nonempty headings reveal a compact outline on the right edge of the note, in both rich text and source mode. Hover or focus the markers to see labels. Selecting a heading scrolls just the note. The outline follows edits, scroll and dock resizing.
 - The local server handles reads and writes through the same authenticated session at `POST /notes`. It derives `<stem>.notes.md` from the HTML path and creates it on the first nonempty edit. Opening an existing note leaves its bytes untouched. Wait for **已保存** before closing.
 - The browser caches pending edits locally. Use **重试保存** after a failed write. If the disk copy changed elsewhere, download the draft, check the download, then refresh to read the disk copy and merge your edits. Download pending edits before moving to a new server URL.
 - On a standalone page, notes stay in browser storage. Download Markdown to keep a separate file.

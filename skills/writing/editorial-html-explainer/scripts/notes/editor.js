@@ -1,3 +1,4 @@
+import { createOutline } from "./outline.js";
 import { Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -42,10 +43,15 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
     <div class="ed-drawer-head"><div class="ed-drawer-title"><strong>全文笔记</strong></div><div class="en-head-tools"></div></div>
     <div class="en-format" role="toolbar" aria-label="Markdown 格式"><div class="en-visible"></div><div class="en-extra" hidden></div></div>
     <form class="en-address" hidden><input type="url" placeholder="https://" aria-label="链接地址" required></form>
-    <div class="en-body"><div class="en-rich"></div><textarea class="en-source" hidden aria-label="Markdown 源码" spellcheck="false" placeholder="用 Markdown 记录想法…"></textarea></div>
+    <div class="en-workspace">
+      <div class="en-body"><div class="en-rich"></div><textarea class="en-source" hidden aria-label="Markdown 源码" spellcheck="false" placeholder="用 Markdown 记录想法…"></textarea></div>
+      <div class="en-measure" aria-hidden="true"></div>
+      <nav class="en-toc" aria-label="笔记目录" hidden></nav>
+    </div>
     <div class="en-bottom"><div class="en-views"></div><span class="en-status" role="status"></span><span class="en-count"></span></div>`;
   const $ = sel => panel.querySelector(sel);
   const status = $(".en-status"), rich = $(".en-rich"), source = $(".en-source");
+  const updateOutline = createOutline({ panel, rich, source, focusEditor });
   const bar = $(".en-format"), row = $(".en-visible"), extra = $(".en-extra");
   const form = $(".en-address"), url = form.querySelector("input");
   const title = $(".ed-drawer-title");
@@ -86,6 +92,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
   }
   function changed(text) {
     markdown = text;
+    updateOutline(editor);
     count();
     const cached = cache();
     if (!post) {
@@ -317,6 +324,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
     sourceMode = raw;
     rich.hidden = raw;
     source.hidden = !raw;
+    updateOutline(editor, true);
     switcher.title = raw ? "返回所见即所得" : "查看 Markdown 源码";
     switcher.setAttribute("aria-label", switcher.title);
     switcher.setAttribute("aria-pressed", String(raw));

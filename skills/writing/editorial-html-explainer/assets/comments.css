@@ -640,19 +640,64 @@ mark.ed-hl[data-ed-color].is-active {
 }
 #notes .en-extra button { width: 100%; justify-content: flex-start; gap: 9px; padding: 0 7px; font: 13px var(--sans); }
 .en-extra .en-gap:not(:first-child) { margin-top: 5px; border-top: 1px solid var(--hair); }
-.en-address input { flex: 1; min-width: 0; padding: 4px; font: 13px var(--sans); color: var(--ink); background: var(--paper); border: 0; }
-#notes .en-body { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.en-address { gap: 4px; padding: 6px 8px; }
+.en-address input {
+  flex: 1; min-width: 0; height: 30px; padding: 0 9px;
+  font: 13px var(--sans); color: var(--ink); background: var(--paper);
+  border: 1px solid var(--hair); border-radius: 6px;
+}
+.en-address input:focus { outline: 2px solid var(--brand-color); outline-offset: -2px; }
+#notes .en-address button[type="submit"] { color: var(--emphasis); }
+#notes .en-address button[type="submit"]:hover { background: var(--wash); }
+#notes .en-workspace { position: relative; display: flex; flex: 1; min-height: 0; isolation: isolate; }
+#notes .en-measure {
+  position: absolute; inset: 0 auto auto 0; height: 100%; overflow: hidden;
+  visibility: hidden; pointer-events: none; user-select: none;
+}
+#notes .en-workspace:has(.en-toc:not([hidden])) :is(.tiptap, .en-source, .en-measure) {
+  padding-right: 42px;
+}
+#notes .en-toc {
+  position: absolute; right: 4px; top: 16%; width: 34px; max-width: calc(100% - 8px);
+  max-height: 78%; display: block; padding: 4px; border: 1px solid transparent; border-radius: 10px;
+  overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain;
+  transition: width .16s ease-out, background-color .14s, border-color .14s, box-shadow .14s;
+}
+#notes .en-toc.is-open {
+  width: 256px; background: var(--paper); border-color: var(--hair);
+  box-shadow: 0 4px 16px rgb(0 0 0 / .12);
+}
+#notes .en-toc button {
+  display: flex; position: relative; width: 100%; height: 24px; justify-content: flex-end;
+  padding-right: 2px; color: var(--body); font: 13px/1.4 var(--sans);
+}
+#notes .en-toc button::after {
+  content: ""; width: calc(20px - var(--depth) * 2.5px); height: 2px;
+  border-radius: 2px; background: var(--mid);
+}
+#notes .en-toc button[aria-current] { color: var(--emphasis); font-weight: 600; }
+#notes .en-toc button:is([aria-current], :hover)::after { background: var(--emphasis); }
+#notes .en-toc span {
+  position: absolute; left: calc(7px + var(--depth) * 10px); right: 30px; text-align: left;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 0;
+  transition: opacity .1s;
+}
+#notes .en-toc.is-open span { opacity: 1; transition-delay: .06s; }
+@media (prefers-reduced-motion: reduce) {
+  #notes .en-toc, #notes .en-toc span { transition: none; }
+}
+#notes .en-body { min-width: 0; min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .en-rich { position: relative; min-height: 100%; display: flex; flex-direction: column; }
 .en-rich.en-empty::before {
   position: absolute; inset: 18px 17px auto; color: var(--muted); pointer-events: none;
   content: "写下阅读笔记…"; font: 15px/1.8 var(--sans);
 }
-.en-rich .tiptap, .en-source {
+.en-rich .tiptap, .en-source, .en-measure {
   padding: 18px 17px 60px; outline: none; border: 0; display: block; width: 100%; min-width: 0;
   color: var(--ink); background: transparent; overflow-wrap: anywhere; text-align: left; resize: none;
 }
 .en-rich .tiptap { flex: 1; font: 15px/1.8 var(--sans); white-space: pre-wrap; white-space: break-spaces; }
-.en-source { height: 100%; font: 14px/1.75 var(--mono); tab-size: 2; }
+.en-source, .en-measure { height: 100%; font: 14px/1.75 var(--mono); tab-size: 2; white-space: pre-wrap; overflow-wrap: break-word; }
 .en-rich .tiptap p { color: inherit; margin: 0 0 .65em; }
 .en-rich .tiptap :is(h1,h2,h3,h4,h5,h6) { margin: 1.05em 0 .45em; font: 700 16px/1.45 var(--sans); letter-spacing: -.01em; }
 .en-rich .tiptap h1 { font-size: 24px; }
@@ -683,7 +728,7 @@ mark.ed-hl[data-ed-color].is-active {
   #notes .ed-drawer-head { padding: 7px; flex-wrap: wrap; }
   #notes .ed-drawer-title { min-width: 68px; }
   #notes .ed-drawer-title small, .en-count { display: none; }
-  .en-rich .tiptap, .en-source { padding-inline: 10px; }
+  .en-rich .tiptap, .en-source, .en-measure { padding-inline: 10px; }
   .en-rich.en-empty::before { left: 10px; }
 }
 @media(max-width: 360px) { .mast .brand { font-size: 0; gap: 0; } }
