@@ -145,6 +145,103 @@
     var fileHandle = null;
     var defaultAuthor = safeGet(authorKey()) || "User";
 
+    var starIcon = '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.9 5.9 6.5.95-4.7 4.58 1.11 6.47L12 17.85 6.19 20.9l1.11-6.47-4.7-4.58 6.5-.95Z"/></svg>';
+    function star(thread) {
+      var on = !!thread?.favoritedAt, label = on ? "取消收藏" : "收藏";
+      return '<button type="button" class="ed-star" data-ed-star aria-pressed="' + on +
+        '" aria-label="' + label + '" title="' + label + '">' + starIcon + '</button>';
+    }
+    function tagsHtml(tags) {
+      return (tags || []).map(function (tag) { return '<span class="ed-tag">#' + escHtml(tag) + '</span>'; }).join("");
+    }
+    function toggleFavorite(thread) {
+      commitEdit({ action: "favorite", id: thread.id, favoritedAt: thread.favoritedAt ? null : nowIso() });
+      renderDrawer();
+    }
+    function starSelection() {
+      var anchor = captureSelectionAnchor()?.anchor || selectedAnchor;
+      if (!anchor) return;
+      var existing = threadAt(anchor);
+      window.getSelection().removeAllRanges();
+      hideSelBar();
+      if (existing) return toggleFavorite(existing);
+      commitEdit({ action: "highlight", id: uid("c"), anchor: anchor, color: "yellow", favoritedAt: nowIso() });
+      activeFilter = "all";
+      renderDrawer();
+    }
+    var vocabulary = [];
+    function knownTags() {
+      return Array.from(new Set(vocabulary.concat(state.threads.flatMap(t => t.tags || []))));
+    }
+    function editLabels(host, data, save, article) {
+      var old = host.querySelector(".ed-label-editor");
+      if (old) { old.remove(); return; }
+      var form = document.createElement("form");
+      form.className = "ed-label-editor";
+      form.innerHTML = (article ? '<input name="alias" maxlength="160" aria-label="显示标题" placeholder="显示标题">' : "") +
+        '<input name="labels" aria-label="编辑标签" placeholder="输入标签，用空格或逗号分隔">' +
+        '<div class="ed-tag-hints"></div><div class="ed-label-actions">' +
+        (article ? '<button type="button" data-remove title="仅从登记表移除，保留文件">从列表移除</button>' : "") +
+        '<span role="status"></span><button type="button" data-cancel>取消</button><button type="submit">保存</button></div>';
+      host.append(form);
+      var input = form.elements.labels;
+      if (article) {
+        form.elements.alias.value = data.alias;
+        form.elements.alias.placeholder = data.originalTitle;
+      }
+      input.value = (data.tags || []).map(t => "#" + t).join(" ");
+      function split(text) {
+        return text.split(/[\s,#，]+/).filter(Boolean);
+      }
+      function suggest() {
+        var terms = split(input.value.toLowerCase());
+        var last = /[\s,#，]$/.test(input.value) ? "" : terms.at(-1) || "";
+        var hints = form.querySelector(".ed-tag-hints");
+        hints.replaceChildren();
+        knownTags().filter(t => !terms.includes(t.toLowerCase()) && t.toLowerCase().includes(last)).slice(0, 8).forEach(t => {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.textContent = "#" + t;
+          b.onclick = () => {
+            var values = split(input.value);
+            if (last && !knownTags().some(v => v.toLowerCase() === last)) values.pop();
+            input.value = values.concat(t).map(v => "#" + v).join(" ") + " ";
+            suggest();
+            input.focus();
+          };
+          hints.append(b);
+        });
+      }
+      input.oninput = suggest;
+      suggest();
+      if (session && !article) post("/library", {}).then(r => r.json()).then(items => {
+        vocabulary = items.flatMap(i => i.tags.concat(i.threadTags));
+        suggest();
+      }).catch(() => {});
+      form.querySelector("[data-cancel]").onclick = () => form.remove();
+      form.onkeydown = e => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); form.remove(); }
+      };
+      async function submit(remove) {
+        var tags = Array.from(new Map(split(input.value).map(t => [t.toLowerCase(), t])).values());
+        var status = form.querySelector('[role="status"]');
+        if (tags.length > 64 || tags.some(t => t.length > 48)) { status.textContent = "标签过长或过多"; return; }
+        try {
+          await save(remove ? { action: "remove" } : article
+            ? { action: "label", alias: form.elements.alias.value.trim(), tags }
+            : { action: "tags", id: data.id, tags });
+          form.remove();
+        } catch (_) { status.textContent = "保存失败，请重试"; }
+      }
+      if (article) form.querySelector("[data-remove]").onclick = function () {
+        if (this.dataset.confirm) submit(true);
+        else { this.dataset.confirm = "yes"; this.textContent = "确认移除"; }
+      };
+      form.onsubmit = e => { e.preventDefault(); submit(false); };
+      input.focus();
+      input.select();
+    }
+
     // 2. Mount UI chrome (selection toolbar, floating composer and shared dock)
     var selBar = document.createElement("div");
     selBar.className = "ed-sel-bar";
@@ -156,6 +253,7 @@
             '" aria-label="' + COLOR_NAMES[i] + '色高亮" aria-keyshortcuts="' + (i + 1) + '"></button>';
         }).join("") +
       '</div><span class="ed-sel-sep" aria-hidden="true"></span>' +
+      star() +
       '<button type="button" data-ed-copy-sel title="复制选中文字 (C)">' +
       '<svg class="ico" style="width:14px;height:14px" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
       '<span data-ed-copy-sel-lbl>复制</span><kbd>C</kbd></button>' +
@@ -520,24 +618,29 @@
     function locateRange(container, anchor) {
       if (!anchor || anchor.type !== "text" || !anchor.quote) return null;
       var idx = collectTextNodes(container);
+      var pos = locateText(idx.text, anchor);
+      return pos < 0 ? null : { start: pos, end: pos + anchor.quote.length, nodes: idx.nodes };
+    }
+
+    function locateText(text, anchor) {
       var q = anchor.quote;
       var pos = -1;
       if (anchor.prefix || anchor.suffix) {
         var needle = (anchor.prefix || "") + q + (anchor.suffix || "");
-        var hit = idx.text.indexOf(needle);
+        var hint = anchor.offset - (anchor.prefix || "").length;
+        var hit = hint >= 0 && text.startsWith(needle, hint) ? hint : text.indexOf(needle);
         if (hit !== -1) pos = hit + (anchor.prefix || "").length;
       }
       if (pos === -1 && anchor.prefix) {
-        var hitP = idx.text.indexOf(anchor.prefix + q);
+        var hitP = text.indexOf(anchor.prefix + q);
         if (hitP !== -1) pos = hitP + anchor.prefix.length;
       }
       if (pos === -1 && anchor.suffix) {
-        var hitS = idx.text.indexOf(q + anchor.suffix);
+        var hitS = text.indexOf(q + anchor.suffix);
         if (hitS !== -1) pos = hitS;
       }
-      if (pos === -1) pos = idx.text.indexOf(q);
-      if (pos === -1) return null;
-      return { start: pos, end: pos + q.length, nodes: idx.nodes };
+      if (pos === -1) pos = text.indexOf(q);
+      return pos;
     }
 
     function wrapMatch(match, thread) {
@@ -574,47 +677,61 @@
     var preview = document.createElement("div");
     preview.id = "ed-preview";
     preview.className = "ed-preview";
-    preview.setAttribute("role", "tooltip");
-    preview.innerHTML = "<small></small><span></span>";
+    preview.setAttribute("role", "group");
+    preview.setAttribute("aria-label", "批注预览");
+    preview.innerHTML = star() + "<small></small><span></span>";
     preview.hidden = true;
     document.body.appendChild(preview);
     var hovered = null, hoverTimer;
     function hidePreview() {
       clearTimeout(hoverTimer);
       preview.hidden = true;
-      if (hovered) hovered.removeAttribute("aria-describedby");
+      if (hovered && main.contains(hovered)) hovered.removeAttribute("aria-describedby");
       hovered = null;
     }
+    function deferHide() {
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(hidePreview, 240);
+    }
     function showPreview(mark, pointer) {
-      var t = state.threads.find(function (item) { return item.id === mark.dataset.commentId; });
+      var t = state.threads.find(item => item.id === mark.dataset.commentId);
       if (!t || !mark.isConnected || pendingAnchor || !selBar.hidden || !window.getSelection().isCollapsed) return;
       var replies = t.replies || [];
-      preview.firstChild.textContent = replies.length
+      preview.firstChild.outerHTML = star(t);
+      preview.querySelector("small").textContent = replies.length
         ? (t.status === "solved" ? "已解决" : "批注") + (replies.length > 1 ? " · " + (replies.length - 1) + " 条回复" : "")
         : (COLOR_NAMES[COLORS.indexOf(t.color)] || "") + "色高亮";
       preview.lastChild.textContent = replies.length
-        ? replies.map(function (r) { return md.preview(r.text); }).join("\n") : t.anchor.quote;
+        ? replies.map(r => md.preview(r.text)).join("\n") : t.anchor.quote;
       var rects = Array.from(mark.getClientRects());
-      var rect = rects.find(function (r) {
-        return pointer && pointer.clientY >= r.top && pointer.clientY <= r.bottom;
-      }) || rects[0];
+      var rect = rects.find(r => pointer && pointer.clientY >= r.top && pointer.clientY <= r.bottom) || rects[0];
       if (!rect) return;
       preview.hidden = false;
-      mark.setAttribute("aria-describedby", preview.id);
+      if (main.contains(mark)) mark.setAttribute("aria-describedby", preview.id);
       var center = pointer ? pointer.clientX : rect.left + rect.width / 2;
       preview.style.left = Math.max(12, Math.min(innerWidth - preview.offsetWidth - 12, center - preview.offsetWidth / 2)) + "px";
-      var above = rect.top - preview.offsetHeight - 8;
-      preview.style.top = Math.max(6, above > 64 ? above : Math.min(rect.bottom + 8, readingBottom() - preview.offsetHeight - 6)) + "px";
+      var above = rect.top - preview.offsetHeight - 6;
+      var bottomEdge = notes.contains(mark) ? innerHeight : readingBottom();
+      preview.style.top = Math.max(6, above > 64 ? above : Math.min(rect.bottom + 6, bottomEdge - preview.offsetHeight - 6)) + "px";
     }
-    main.addEventListener("pointerover", function (e) {
-      var mark = e.target.closest("mark.ed-hl");
-      if (!mark || e.pointerType === "touch" || e.buttons || mark === hovered) return;
-      hidePreview();
-      hovered = mark;
-      hoverTimer = setTimeout(function () { showPreview(mark, e); }, 200);
-    });
-    main.addEventListener("pointerout", function (e) {
-      if (hovered && !hovered.contains(e.relatedTarget)) hidePreview();
+    preview.onpointerenter = () => clearTimeout(hoverTimer);
+    preview.onpointerleave = deferHide;
+    preview.onmousedown = e => e.preventDefault();
+    preview.onclick = e => {
+      var t = state.threads.find(t => t.id === hovered?.dataset.commentId);
+      if (t && e.target.closest("[data-ed-star]")) toggleFavorite(t);
+    };
+    [main, notes].forEach(root => {
+      root.addEventListener("pointerover", function (e) {
+        var mark = e.target.closest(".ed-hl[data-comment-id]");
+        if (!mark || e.pointerType === "touch" || e.buttons) return;
+        hidePreview();
+        hovered = mark;
+        hoverTimer = setTimeout(() => showPreview(mark, e), 200);
+      });
+      root.addEventListener("pointerout", function (e) {
+        if (hovered?.contains(e.target) && !hovered.contains(e.relatedTarget)) deferHide();
+      });
     });
     main.addEventListener("focusin", function (e) {
       if (!e.target.matches("mark.ed-hl")) return;
@@ -622,8 +739,8 @@
       hovered = e.target;
       showPreview(hovered);
     });
-    main.addEventListener("focusout", hidePreview);
-    document.addEventListener("pointerdown", hidePreview, true);
+    main.addEventListener("focusout", deferHide);
+    document.addEventListener("pointerdown", e => { if (!preview.contains(e.target)) hidePreview(); }, true);
     window.addEventListener("scroll", hidePreview, true);
     window.addEventListener("resize", hidePreview);
     window.addEventListener("blur", hidePreview);
@@ -638,6 +755,7 @@
       hidePreview();
       unwrapMarks(main);
       state.threads.forEach(function (t) {
+        if (t.anchor?.source === "note") return;
         if (!t.anchor || t.anchor.type !== "text") {
           t._resolved = true;
           return;
@@ -668,11 +786,11 @@
       } catch (_) {}
     }
 
-    function post(path, edits) {
+    function post(path, edits, token) {
       var body = JSON.stringify(edits);
       return fetch(location.origin + path, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Editorial-Token": session[1] },
+        headers: { "Content-Type": "application/json", "X-Editorial-Token": token || session[1] },
         body: body,
         keepalive: new Blob([body]).size < 60000,
         redirect: "error",
@@ -680,107 +798,227 @@
     }
 
     // Only the local review server can resolve registered files.
+    // Keep document and thread identities separate, even for copies with the same thread IDs.
+    var libraryCards = new WeakMap();
     function mountLibrary() {
-      var tools = document.querySelector(".pe-topbar .tools");
+      const tools = document.querySelector(".pe-topbar .tools");
       if (!tools) return;
-      var group = document.createElement("div");
+      const group = document.createElement("div");
       group.id = "ed-library";
-      var icon = '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>';
+      const icon = '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>';
       group.innerHTML =
-        '<button type="button" id="library-toggle" aria-label="搜索文章" title="搜索文章" aria-expanded="false" aria-controls="library-panel">' +
+        '<button type="button" id="library-toggle" aria-label="搜索文章" title="搜索文章和收藏 (⌘P)" aria-expanded="false" aria-controls="library-panel">' +
         icon + '<span>搜索文章</span></button>' +
-        '<div id="library-panel" role="search" aria-label="切换文章" hidden>' +
-          '<label>' + icon + '<input id="library-query" type="text" autocomplete="off" spellcheck="false" aria-label="搜索标题、文件名或目录" placeholder="搜索标题、文件名或目录"></label>' +
+        '<div id="library-panel" role="search" aria-label="文章与收藏" hidden>' +
+          '<label>' + icon + '<input id="library-query" type="text" autocomplete="off" spellcheck="false" aria-label="搜索标题、文件名或目录" placeholder="搜索文章、收藏或 #标签"></label>' +
+          '<div class="ed-library-tabs"><button data-view="articles" aria-pressed="true">文章</button><button data-view="stars" aria-pressed="false">收藏</button>' +
+          '<select aria-label="按高亮颜色筛选" hidden><option value="">全部颜色</option>' +
+          COLORS.map((c, i) => '<option value="' + c + '">' + COLOR_NAMES[i] + '色</option>').join("") +
+          '<option value="none">无颜色</option></select></div>' +
+          '<div class="ed-library-tags" aria-label="按标签筛选"></div>' +
           '<div id="library-results"></div>' +
           '<div class="ed-library-footer"><span role="status"></span><span>⌘ / Ctrl + 单击在新标签页打开</span></div>' +
         '</div>';
       tools.prepend(group);
-      var toggle = group.querySelector("button");
-      var panel = group.querySelector("#library-panel");
-      var input = group.querySelector("input");
-      var list = group.querySelector("#library-results");
-      var status = group.querySelector('[role="status"]');
-      var entries = [];
-      var request = 0;
+      const $ = sel => group.querySelector(sel);
+      const toggle = $("#library-toggle"), panel = $("#library-panel"), input = $("#library-query");
+      const list = $("#library-results"), status = $('[role="status"]'), filters = $(".ed-library-tags");
+      const color = $("select"), selected = new Set();
+      let entries = [], favorites = false, request = 0;
+      const lower = value => value.toLowerCase();
       function close() {
         request++;
         panel.hidden = true;
         toggle.setAttribute("aria-expanded", "false");
-      }
-      function render() {
-        var terms = input.value.trim().toLowerCase().split(/\s+/);
         list.replaceChildren();
-        entries.forEach(function (item) {
-          var key = (item.title + " " + item.path).toLowerCase();
-          if (!terms.every(function (term) { return key.includes(term); })) return;
-          var link = document.createElement("a");
-          link.href = item.url;
-          link.title = item.path;
-          if (item.current) link.setAttribute("aria-current", "page");
-          var name = document.createElement("strong");
-          name.textContent = item.title;
-          var path = document.createElement("small");
-          path.textContent = item.path;
-          link.append(name, path);
-          list.appendChild(link);
+      }
+      function render(keep) {
+        const top = keep ? list.scrollTop : 0;
+        const terms = lower(input.value).trim().split(/\s+/);
+        const labels = [...new Set(knownTags().map(lower))];
+        const last = terms.at(-1);
+        const hint = last.startsWith("#") ? last.slice(1) : "";
+        const names = knownTags();
+        filters.replaceChildren();
+        function chip(title, key) {
+          const btn = document.createElement("button");
+          btn.textContent = title;
+          btn.setAttribute("aria-pressed", String(key ? selected.has(key) : !selected.size && !hint));
+          btn.onclick = () => {
+            if (!key) selected.clear();
+            else if (selected.has(key)) selected.delete(key);
+            else selected.add(key);
+            if (last.startsWith("#")) input.value = input.value.replace(/#[^\s]*$/, "");
+            render();
+            input.focus();
+          };
+          filters.append(btn);
+        }
+        if (labels.length) chip("全部", "");
+        labels.forEach(key => {
+          if (key.includes(hint) || selected.has(key)) chip("#" + names.find(t => lower(t) === key), key);
         });
-        list.scrollTop = 0;
-        status.textContent = list.childElementCount ? list.childElementCount + " 篇文章" : "没有匹配的文章";
-      }
-      toggle.addEventListener("click", async function () {
-        if (!panel.hidden) return close();
-        var id = ++request;
-        panel.hidden = false;
-        toggle.setAttribute("aria-expanded", "true");
-        input.value = "";
-        input.focus({ preventScroll: true });
-        entries = [];
+        filters.hidden = !labels.length;
         list.replaceChildren();
-        status.textContent = "正在载入…";
+        const rows = [];
+        for (const item of entries) {
+          const stars = item.current ? state.threads.filter(t => t.favoritedAt) : item.favorites;
+          for (const thread of favorites ? stars : [null]) {
+            const tags = item.tags.concat(thread?.tags || []).map(lower);
+            if (Array.from(selected).some(tag => !tags.includes(tag))) continue;
+            if (favorites && color.value && (thread.color || "none") !== color.value) continue;
+            const text = lower([item.title, item.originalTitle, item.path, ...tags, thread?.anchor?.quote,
+              thread?.anchor?.sectionTitle, ...(thread?.replies || []).map(r => r.text)].join(" "));
+            if (terms.every(q => q.startsWith("#") ? tags.some(t => t.includes(q.slice(1))) : text.includes(q))) {
+              rows.push({ item, thread, count: stars.length });
+            }
+          }
+        }
+        if (favorites) rows.sort((a,b) => b.thread.favoritedAt.localeCompare(a.thread.favoritedAt));
+        for (const { item, thread, count } of rows) {
+          const row = document.createElement("div");
+          row.className = "ed-library-row";
+          const link = document.createElement("a");
+          link.className = "ed-origin";
+          link.href = item.url + (thread ? "#ed-thread=" + encodeURIComponent(thread.id) : "");
+          link.title = item.path;
+          if (item.current && !thread) link.setAttribute("aria-current", "page");
+          const name = document.createElement("strong");
+          name.textContent = item.title;
+          const detail = document.createElement("small");
+          if (thread) {
+            detail.textContent = [thread.anchor.source === "note" ? "MD 笔记" : "HTML 正文",
+              thread.anchor.sectionTitle || thread.anchor.sectionId, fmtTime(thread.favoritedAt)].filter(Boolean).join(" · ");
+          } else detail.textContent = item.path;
+          link.append(name, detail);
+          if (item.tags.length || (!thread && count)) {
+            const bar = document.createElement("div");
+            bar.className = "ed-origin-tags";
+            bar.innerHTML = tagsHtml(item.tags) + (!thread && count ? '<span>★ ' + count + '</span>' : "");
+            link.append(bar);
+          }
+          row.append(link);
+          const token = item.url.split("/")[2];
+          async function write(path, data) {
+            const res = await post(path, data, token);
+            if (!res.ok) throw Error();
+            await load(true);
+          }
+          function navigate(e) {
+            if (e.metaKey || e.ctrlKey) {
+              e.preventDefault();
+              window.open(link.href, "_blank", "noopener");
+            } else if (item.current) {
+              e.preventDefault();
+              if (thread) jumpToThread(thread.id);
+            } else {
+              e.preventDefault();
+              location.assign(link.href);
+            }
+            close();
+          }
+          link.onclick = navigate;
+          if (thread) {
+            row.insertAdjacentHTML("beforeend", threadHtml(thread, true));
+            const card = row.querySelector(".ed-thread");
+            card.classList.remove("is-active");
+            libraryCards.set(card, { thread, navigate, async apply(edit) {
+              try {
+                if (item.current) {
+                  commitEdit(edit);
+                  renderDrawer();
+                  render(true);
+                } else await write("/comments", [Object.assign({ at: nowIso() }, edit)]);
+                return true;
+              } catch (_) {
+                status.textContent = "保存失败，请重新打开收藏后重试";
+                return false;
+              }
+            } });
+          } else {
+            const more = document.createElement("button");
+            more.className = "ed-article-more";
+            more.textContent = "···";
+            more.title = "管理文章";
+            more.setAttribute("aria-label", "管理文章 " + item.title);
+            more.onclick = () => editLabels(row, item, data => write("/library", data), true);
+            row.append(more);
+          }
+          list.append(row);
+        }
+        list.scrollTop = top;
+        status.textContent = rows.length ? rows.length + (favorites ? " 条收藏" : " 篇文章") :
+          favorites && !input.value && !selected.size && !color.value ? "选中文字，点 ☆ 加入收藏" : "没有匹配的结果";
+      }
+      async function load(keep) {
+        const id = ++request;
         try {
-          var response = await post("/library", {});
+          const response = await post("/library", {});
           if (!response.ok) throw Error();
-          var data = await response.json();
+          const data = await response.json();
           if (id !== request) return;
           entries = data;
-          render();
+          vocabulary = entries.flatMap(i => i.tags.concat(i.threadTags));
+          render(keep);
         } catch (_) {
           if (id === request) status.textContent = "请用新版预览服务重新打开文章";
         }
+      }
+      function open() {
+        panel.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
+        input.focus({ preventScroll: true });
+        input.select();
+        status.textContent = "正在载入…";
+        load();
+      }
+      toggle.onclick = () => panel.hidden ? open() : close();
+      panel.querySelectorAll("[data-view]").forEach(btn => btn.onclick = () => {
+        favorites = btn.dataset.view === "stars";
+        panel.classList.toggle("ed-show-stars", favorites);
+        panel.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+        color.hidden = !favorites;
+        input.focus();
+        render();
       });
-      input.addEventListener("input", render);
-      panel.addEventListener("keydown", function (e) {
-        if (e.isComposing) return;
-        var el = e.target;
+      input.oninput = color.onchange = () => render();
+      panel.addEventListener("keydown", e => {
+        if (e.isComposing || e.defaultPrevented) return;
+        const el = e.target;
         if (e.key === "Escape") {
           e.preventDefault();
           close();
           toggle.focus({ preventScroll: true });
-        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          var next = e.key === "ArrowDown" ? (el === input ? list.firstElementChild : el.nextElementSibling)
-            : (el === input ? list.lastElementChild : el.previousElementSibling);
-          (next || input).focus();
-        } else if (e.key === "Enter" && el === input) {
-          e.preventDefault();
-          var link = list.firstElementChild;
-          if (!link) return;
-          if (e.metaKey || e.ctrlKey) window.open(link.href, "_blank", "noopener");
-          else link.click();
+        } else if (el === input || el.matches(".ed-origin")) {
+          const links = Array.from(list.querySelectorAll("a.ed-origin"));
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const i = links.indexOf(el);
+            (links[e.key === "ArrowDown" ? i+1 : i<0 ? links.length-1 : i-1] || input).focus();
+          } else if (e.key === "Enter" && el === input && links.length) {
+            e.preventDefault();
+            if (e.metaKey || e.ctrlKey) window.open(links[0].href, "_blank", "noopener");
+            else links[0].click();
+          }
         }
       });
-      list.addEventListener("click", function (e) {
-        var link = e.target.closest("a");
-        if (!link) return;
-        if (e.metaKey || e.ctrlKey) {
+      document.addEventListener("keydown", e => {
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "p" &&
+            !e.isComposing && !document.querySelector("dialog[open], .diagram-lb.is-open")) {
           e.preventDefault();
-          window.open(link.href, "_blank", "noopener");
-        } else if (link.hasAttribute("aria-current")) e.preventDefault();
-        close();
+          if (panel.hidden) open(); else input.focus();
+        }
       });
       function dismiss(e) { if (!panel.hidden && !group.contains(e.target)) close(); }
       document.addEventListener("pointerdown", dismiss);
       document.addEventListener("focusin", dismiss);
+      function follow() {
+        const match = /^#ed-thread=([\w-]+)$/.exec(location.hash);
+        if (match) requestAnimationFrame(() => jumpToThread(match[1]));
+      }
+      window.addEventListener("hashchange", follow);
+      follow();
+      return { list, refresh() { if (!panel.hidden && !panel.querySelector(".ed-label-editor,[data-ed-reply-form]:not([hidden])")) load(true); } };
     }
 
     // Anchor a point inside a paragraph or figure. A plain scroll offset drifts
@@ -902,7 +1140,8 @@
     }
 
     function saveEdit(edit) {
-      state.updatedAt = nowIso();
+      refreshId++;
+      state.updatedAt = edit.at;
       isDirty = true;
       if (session) pending.push(edit);
       cacheChanges();
@@ -937,8 +1176,16 @@
           replies: edit.reply ? [edit.reply] : [], solvedBy: null, solvedAt: null
         };
         if (edit.color) thread.color = edit.color;
+        if (edit.favoritedAt) thread.favoritedAt = edit.favoritedAt;
         state.threads.unshift(thread);
         inverse = { action: "delete" };
+      } else if (edit.action === "favorite" && thread) {
+        inverse = { action: "favorite", favoritedAt: thread.favoritedAt || null };
+        if (edit.favoritedAt) thread.favoritedAt = edit.favoritedAt;
+        else delete thread.favoritedAt;
+      } else if (edit.action === "tags" && thread) {
+        inverse = { action: "tags", tags: thread.tags || [] };
+        thread.tags = edit.tags;
       } else if (edit.action === "highlight") {
         inverse = { action: "highlight", color: thread.color || null, anchor: thread.anchor };
         if (edit.color) thread.color = edit.color;
@@ -985,6 +1232,7 @@
       if (thread && !matchesFilter(thread)) activeFilter = "all";
       hideSelBar();
       renderDrawer();
+      library?.refresh();
     }
 
     function updateSyncStatus() {
@@ -1025,7 +1273,9 @@
         listEl.innerHTML = '<div class="ed-empty">' + empty[activeFilter] + "</div>";
         return;
       }
+      var drafts = Array.from(listEl.querySelectorAll("[data-ed-reply-form]:not([hidden])"));
       listEl.innerHTML = visible.map(function (t) { return threadHtml(t, false); }).join("");
+      drafts.forEach(form => listEl.querySelector('[data-ed-reply-form="' + CSS.escape(form.dataset.edReplyForm) + '"]')?.replaceWith(form));
     }
 
     function threadHtml(t, embed) {
@@ -1068,9 +1318,13 @@
           '<div class="ed-thread-top">' +
             '<button type="button" class="' + anchorClass + '" data-ed-jump="' + escHtml(t.id) + '" title="定位到原文">' + anchorLabel + '</button>' +
             '<div class="ed-thread-meta">' + colors +
+              (t.anchor?.source === "note" ? '<small>笔记</small>' : "") +
               '<span class="ed-status-pill' + (isSolved ? " is-solved" : "") + '">' + (highlightOnly ? COLOR_NAMES[color] + "色高亮" : isSolved ? "✓ 已解决" : "未解决") + '</span>' +
+              star(t) +
             '</div>' +
           '</div>' +
+          '<button type="button" class="ed-labels" data-ed-tags aria-label="编辑标签">' +
+            (tagsHtml(t.tags) || "+ 标签") + '</button>' +
           '<div class="ed-replies">' + repliesHtml + '</div>' +
           '<div class="ed-reply-form" data-ed-reply-form="' + escHtml(t.id) + '" hidden>' +
             '<div class="ed-md-input" data-ed-reply-input></div>' +
@@ -1104,6 +1358,7 @@
           panel: notes, post: session ? post : null, filename: currentFileName(),
           annotations: {
             threads: function () { return state.threads; },
+            locate: locateText,
             render: function (thread) { return threadHtml(thread, true); }
           },
           close: function () { setDock(null); }
@@ -1138,8 +1393,17 @@
     function jumpToThread(id) {
       activeThreadId = id;
       renderDrawer();
-      var mark = main.querySelector('mark.ed-hl[data-comment-id="' + id + '"]');
+      var target = state.threads.find(t => t.id === id);
+      if (target?.anchor?.source === "note") {
+        setDock(notes);
+        notebook.reveal(id);
+        return;
+      }
+      var mark = main.querySelector('mark.ed-hl[data-comment-id="' + CSS.escape(id) + '"]');
       if (mark) {
+        for (var el = mark.parentElement; el && el !== main; el = el.parentElement) {
+          if (el.tagName === "DETAILS") el.open = true;
+        }
         mark.scrollIntoView({ behavior: "smooth", block: "center" });
         mark.classList.remove("is-flash");
         void mark.offsetWidth;
@@ -1156,6 +1420,13 @@
       var sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
       var range = sel.getRangeAt(0);
+      if (notes.contains(range.commonAncestorContainer)) {
+        var root = notes.querySelector(".en-rich > .tiptap");
+        if (!root?.contains(range.commonAncestorContainer) || sel.anchorNode?.parentElement?.closest(".en-embed") ||
+            sel.focusNode?.parentElement?.closest(".en-embed")) return null;
+        var anchor = notebook?.capture();
+        return anchor ? { anchor, rect: range.getBoundingClientRect() } : null;
+      }
       if (!main.contains(range.commonAncestorContainer)) return null;
       var el = range.commonAncestorContainer.nodeType === 1
         ? range.commonAncestorContainer
@@ -1182,6 +1453,7 @@
         anchor: {
           type: "text",
           sectionId: secEl ? secEl.id : null,
+          sectionTitle: secEl?.querySelector("h1,h2,h3,h4")?.textContent.trim() || "",
           quote: rawQuote,
           prefix: prefix,
           suffix: suffix,
@@ -1191,6 +1463,10 @@
     }
 
     function readingSpace() {
+      if ((pendingAnchor || selectedAnchor)?.source === "note") {
+        var box = notes.querySelector(".en-body").getBoundingClientRect();
+        return { top: box.top + 4, bottom: box.bottom - 4, right: box.right, left: box.left };
+      }
       var header = document.querySelector(".pe-topbar");
       return {
         top: (header ? header.getBoundingClientRect().bottom : 0) + 6,
@@ -1199,6 +1475,12 @@
       };
     }
     function showSelBar(rect) {
+      var oldStar = selBar.querySelector("[data-ed-star]");
+      var existing = threadAt(selectedAnchor);
+      oldStar.setAttribute("aria-pressed", String(!!existing?.favoritedAt));
+      oldStar.title = existing?.favoritedAt ? "取消收藏" : "收藏";
+      oldStar.setAttribute("aria-label", oldStar.title);
+      selBar.classList.toggle("ed-in-note", selectedAnchor?.source === "note");
       selBar.hidden = false;
       // Pin the right edge so the copy and comment buttons stay still.
       var width = selBar.offsetWidth;
@@ -1221,7 +1503,7 @@
       if (anchor.type !== "text") return null;
       return state.threads.find(function (t) {
         var a = t.anchor;
-        return a && a.sectionId === anchor.sectionId && a.quote === anchor.quote &&
+        return a && a.source === anchor.source && a.sectionId === anchor.sectionId && a.quote === anchor.quote &&
           a.prefix === anchor.prefix && a.suffix === anchor.suffix;
       });
     }
@@ -1242,6 +1524,7 @@
     }
 
     function wrapDraftHighlight(anchor) {
+      if (anchor.source === "note") return;
       var scope = document.getElementById(anchor.sectionId) || main;
       var match = locateRange(scope, anchor);
       if (!match && scope !== main) match = locateRange(main, anchor);
@@ -1257,7 +1540,7 @@
       var last = marks.length ? marks[marks.length - 1].getBoundingClientRect() : first;
       var space = readingSpace();
       var gap = 10;
-      composer.style.width = Math.min(352, space.right - 2 * gap) + "px";
+      composer.style.width = Math.min(352, space.right - (space.left || 0) - 2 * gap) + "px";
       composer.style.maxHeight = (space.bottom - space.top) + "px";
       var height = composer.offsetHeight;
       var above = first.top - space.top - gap;
@@ -1266,7 +1549,7 @@
       var top = flip ? last.bottom + gap : first.top - height - gap;
       var anchor = flip ? last : first;
       var left = anchor.left + (anchor.width - composer.offsetWidth) / 2;
-      composer.style.left = Math.max(gap, Math.min(left, space.right - composer.offsetWidth - gap)) + "px";
+      composer.style.left = Math.max((space.left || 0) + gap, Math.min(left, space.right - composer.offsetWidth - gap)) + "px";
       composer.style.top = Math.max(space.top, Math.min(top, space.bottom - height)) + "px";
     }
     function scheduleComposer() {
@@ -1317,7 +1600,7 @@
       setAuthor(composerAuthor.value);
       var reply = { id: uid("r"), author: defaultAuthor, at: nowIso(), text: text };
       var thread = threadAt(pendingAnchor);
-      if (thread && thread.status === "highlight") {
+      if (thread) {
         commitEdit({ action: "reply", id: thread.id, reply: reply });
       } else {
         commitEdit({ action: "create", id: uid("c"), anchor: pendingAnchor, reply: reply });
@@ -1338,7 +1621,7 @@
       clone.querySelectorAll("#directory, #preset-list, #settings-list").forEach(function (el) { el.hidden = true; });
       clone.querySelectorAll(".tools [aria-expanded]").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
       // Remove comment runtime overlays from clone
-      clone.querySelectorAll("#ed-library, .ed-sel-bar, .ed-composer, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
+      clone.querySelectorAll(".ed-export, #ed-library, .ed-sel-bar, .ed-composer, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
       // Unwrap inline marks in clone so saved HTML text stays clean
       unwrapMarks(clone);
       // Restore clean Mermaid source so next load re-renders crisply
@@ -1361,24 +1644,139 @@
         dataNode.type = "application/json";
         clone.querySelector("body").appendChild(dataNode);
       }
-      var cleanThreads = state.threads.map(function (t) {
+      dataNode.textContent = embeddedJson(annotationData(state.threads, state.deletedIds));
+      return "<!doctype html>\n" + clone.outerHTML;
+    }
+
+    function embeddedJson(value) {
+      return "\n" + JSON.stringify(value, null, 2).replace(/</g, "\\u003c") + "\n";
+    }
+
+    function annotationData(threads, deletedIds) {
+      var cleanThreads = threads.map(function (t) {
         var copy = JSON.parse(JSON.stringify(t));
         delete copy._resolved;
         return copy;
       });
-      var payload = {
+      return {
         version: 1,
         updatedAt: state.updatedAt || nowIso(),
         threads: cleanThreads,
-        deletedIds: state.deletedIds || [],
+        deletedIds: deletedIds || [],
       };
-      dataNode.textContent = "\n" + JSON.stringify(payload, null, 2).replace(/</g, "\\u003c") + "\n";
-      return "<!doctype html>\n" + clone.outerHTML;
     }
 
     function currentFileName() {
       var raw = decodeURIComponent((location.pathname || "").split("/").pop() || "");
       return raw && /\.html?$/i.test(raw) ? raw : "explainer.html";
+    }
+
+    function downloadHtml(html, name) {
+      var link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+      link.download = name;
+      link.click();
+      setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+    }
+
+    async function shareHtml(includeAnnotations, includeNotes) {
+      // Start from the saved article when served, so editor UI and drafts never enter the copy.
+      var html;
+      if (session) {
+        var response = await fetch(location.pathname, { cache: "no-store", redirect: "error" });
+        if (!response.ok) throw Error("请检查预览服务后重试");
+        html = await response.text();
+      } else {
+        html = buildCleanHtml();
+      }
+      var copy = new DOMParser().parseFromString(html, "text/html");
+      var store = copy.getElementById(DATA_ID);
+      // A note anchor contains a quote and surrounding text from the private note.
+      var threads = includeAnnotations ? state.threads.filter(function (t) {
+        return includeNotes || t.anchor?.source !== "note";
+      }) : [];
+      store.textContent = embeddedJson(threads.length ? annotationData(threads)
+        : { version: 1, updatedAt: null, threads: [], deletedIds: [] });
+      copy.getElementById("editorial-notes-data")?.remove();
+      var sources = Array.from(copy.querySelectorAll("link[data-editorial-css], script[data-editorial-js]"));
+      var folder;
+      if (sources.length && location.protocol === "file:") {
+        // Local pages can execute sibling scripts but need permission to read their source.
+        if (!window.showDirectoryPicker) throw Error("请从本地预览服务打开文章后导出");
+        folder = await window.showDirectoryPicker({ id: "editorial-assets", mode: "read" });
+      }
+      if (includeNotes) {
+        var markdown = await global.readEditorialNote(session ? post : null, notebook);
+        if (!includeAnnotations) markdown = markdown.replace(/\[\[@[^\[\]\n]+\]\]/g, "〔批注未分享〕");
+        var note = copy.createElement("script");
+        note.id = "editorial-notes-data";
+        note.type = "application/json";
+        note.textContent = embeddedJson({ markdown: markdown });
+        store.before(note);
+      }
+      await Promise.all(sources.map(async function (el) {
+        var name = el.dataset.editorialCss || el.dataset.editorialJs;
+        var css = !!el.dataset.editorialCss;
+        var content;
+        if (folder) {
+          var handle = await folder.getFileHandle(name);
+          content = await (await handle.getFile()).text();
+        } else {
+          var url = new URL(el.getAttribute(css ? "href" : "src"), location.href);
+          if (url.origin !== location.origin) throw Error("共享文件地址无效");
+          var asset = await fetch(url, { cache: "no-store", redirect: "error" });
+          if (!asset.ok) throw Error("无法读取 " + name);
+          content = await asset.text();
+        }
+        if (!content.trim() || (css ? /<\/style/i : /<\/script/i).test(content)) {
+          throw Error("请检查 " + name);
+        }
+        var inline = copy.createElement(css ? "style" : "script");
+        inline.textContent = content;
+        el.replaceWith(inline);
+      }));
+      return "<!doctype html>\n" + copy.documentElement.outerHTML;
+    }
+
+    function mountExport() {
+      var list = document.getElementById("settings-list");
+      if (!list) return;
+      var row = document.createElement("form");
+      row.className = "setting-row ed-export";
+      row.autocomplete = "off";
+      row.innerHTML = '<div class="ed-export-options" role="group" aria-label="导出时包含">' +
+        '<label><input type="checkbox" name="annotations">高亮与批注</label>' +
+        '<label><input type="checkbox" name="notes">全文笔记</label></div>' +
+        '<button type="button" id="export-html" aria-describedby="export-status">' +
+        '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出独立 HTML</button>' +
+        '<span id="export-status" role="status"></span>';
+      var button = row.querySelector("button");
+      var status = row.querySelector("span");
+      var hint = "";
+      if (location.protocol === "file:" && document.querySelector("script[data-editorial-js]")) {
+        hint = "直接打开时需选择 skill 的 assets 文件夹";
+      }
+      function resetStatus() { status.textContent = hint; }
+      row.addEventListener("reset", resetStatus);
+      row.addEventListener("change", resetStatus);
+      resetStatus();
+      button.addEventListener("click", async function () {
+        var controls = Array.from(row.elements);
+        controls.forEach(function (el) { el.disabled = true; });
+        status.textContent = "正在打包…";
+        try {
+          var share = await shareHtml(row.elements.annotations.checked, row.elements.notes.checked);
+          downloadHtml(share, currentFileName().replace(/\.html?$/i, "") + ".share.html");
+          row.reset();
+          status.textContent = "已导出分享版 HTML";
+        } catch (error) {
+          status.textContent = error.name === "AbortError" ? hint : error.name === "NotFoundError"
+            ? "请选择包含阅读器文件的 assets 文件夹" : "导出失败 · " + error.message;
+        } finally {
+          controls.forEach(function (el) { el.disabled = false; });
+        }
+      });
+      list.appendChild(row);
     }
 
     async function saveHtmlToDisk() {
@@ -1407,12 +1805,7 @@
           fileHandle = null;
         }
       }
-      // Fallback: download updated single-file HTML
-      var a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
-      a.download = name;
-      a.click();
-      URL.revokeObjectURL(a.href);
+      downloadHtml(html, name);
       isDirty = false;
       updateSyncStatus();
       feedbackEl.textContent = "已下载更新后的 " + name + "，覆盖原文件后即可让 Agent 读取评论。";
@@ -1498,18 +1891,27 @@
     });
     document.addEventListener("touchend", handleSelection);
     selBar.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    selBar.querySelector("[data-ed-star]").addEventListener("click", starSelection);
     selBar.querySelectorAll("[data-ed-color]").forEach(function (button) {
       button.addEventListener("click", function () { highlightSelection(button.dataset.edColor); });
     });
     document.addEventListener("keydown", function (e) {
       if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .diagram-lb.is-open")) return;
+      if (e.target.closest("#library-panel")) return;
       if (pendingAnchor && e.key === "Escape") {
         e.preventDefault();
         cancelComposer();
         return;
       }
       if (e.key === "Escape" && !preview.hidden) { hidePreview(); return; }
-      if (notes.contains(e.target) && e.key !== "Escape") return;
+      if (notes.contains(e.target) && e.key !== "Escape") {
+        if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.toLowerCase() === "m") {
+          var noteCap = captureSelectionAnchor();
+          if (noteCap) { e.preventDefault(); openComposer(noteCap); }
+        }
+        if (!e.shiftKey && !e.metaKey && !e.ctrlKey) hideSelBar();
+        return;
+      }
       if (!isEditableTarget(e.target) && (e.metaKey || e.ctrlKey) && !e.altKey &&
           e.key.toLowerCase() === "z") {
         if ((e.shiftKey ? redoStack : undoStack).length) {
@@ -1552,7 +1954,7 @@
       }
     });
     document.addEventListener("keyup", function (e) {
-      if (e.key === "Escape" || isEditableTarget(e.target) || selBar.contains(e.target)) return;
+      if (e.key === "Escape" || (isEditableTarget(e.target) && !e.target.closest(".en-rich")) || selBar.contains(e.target)) return;
       handleSelection();
     });
 
@@ -1616,25 +2018,44 @@
       if (id) openDrawer(id, mark);
     });
 
+    notes.addEventListener("click", function (e) {
+      var mark = e.target.closest(".ed-hl[data-comment-id]");
+      if (mark && !e.target.closest("a") && window.getSelection().isCollapsed) openDrawer(mark.dataset.commentId);
+    });
     // Both the drawer and every note embed edit the same thread by ID.
-    function handleThreadAction(e) {
+    async function handleThreadAction(e) {
       var card = e.target.closest(".ed-thread");
       if (!card) return;
+      var binding = libraryCards.get(card);
       var jumpBtn = e.target.closest("[data-ed-jump]");
+      if (binding && jumpBtn) { binding.navigate(e); return; }
       if (jumpBtn) { jumpToThread(jumpBtn.getAttribute("data-ed-jump")); return; }
 
       var open = e.target.closest("[data-ed-open-reply], [data-ed-edit]");
       var form = card.querySelector("[data-ed-reply-form]");
       var input = form.querySelector("[data-ed-reply-input]");
       var id = card.dataset.threadId;
-      var thread = state.threads.find(function (t) { return t.id === id; });
+      var thread = binding ? binding.thread : state.threads.find(function (t) { return t.id === id; });
       if (!thread) return;
+      function apply(op) {
+        if (binding) return binding.apply(op);
+        commitEdit(op);
+        renderDrawer();
+        return true;
+      }
+      if (e.target.closest("[data-ed-star]")) {
+        apply({ action: "favorite", id: id, favoritedAt: thread.favoritedAt ? null : nowIso() });
+        return;
+      }
+      if (e.target.closest("[data-ed-tags]")) {
+        editLabels(card, thread, async op => { if (!await apply(op)) throw Error(); });
+        return;
+      }
       var colorBtn = e.target.closest("[data-ed-recolor]");
       if (colorBtn) {
         var color = colorBtn.dataset.edRecolor;
         if (color !== thread.color) {
-          commitEdit({ action: "highlight", id: id, color: color, anchor: thread.anchor });
-          renderDrawer();
+          apply({ action: "highlight", id: id, color: color, anchor: thread.anchor });
         }
         return;
       }
@@ -1661,28 +2082,25 @@
       if (e.target.closest("[data-ed-reply-send]")) {
         var text = md.value(input);
         if (!text) { md.focus(input); return; }
-        form.hidden = true;
-        md.dispose(input);
-        if (form.dataset.editing) {
-          commitEdit({ action: "editReply", id: id, replyId: form.dataset.editing, text: text });
-        } else {
-          setAuthor(drawerAuthor.value);
-          commitEdit({ action: "reply", id: id,
-            reply: { id: uid("r"), author: defaultAuthor, at: nowIso(), text: text } });
+        if (form.dataset.saving) return;
+        form.dataset.saving = "1";
+        setAuthor(drawerAuthor.value);
+        var op = form.dataset.editing
+          ? { action: "editReply", id: id, replyId: form.dataset.editing, text: text,
+              before: thread.replies.find(r => r.id === form.dataset.editing)?.text }
+          : { action: "reply", id: id, reply: { id: uid("r"), author: defaultAuthor, at: nowIso(), text: text } };
+        if (!binding) {
+          activeThreadId = id;
+          form.hidden = true;
         }
-        activeThreadId = id;
-        renderDrawer();
+        if (await apply(op)) md.dispose(input);
+        delete form.dataset.saving;
         return;
       }
 
-      var solveBtn = e.target.closest("[data-ed-toggle-solve]");
-      if (solveBtn) {
-        var sid = solveBtn.getAttribute("data-ed-toggle-solve");
-        var st = state.threads.find(function (x) { return x.id === sid; });
-        if (!st) return;
-        commitEdit({ action: "status", id: sid,
-          status: st.status === "solved" ? "open" : "solved", author: defaultAuthor });
-        renderDrawer();
+      if (e.target.closest("[data-ed-toggle-solve]")) {
+        apply({ action: "status", id: id,
+          status: thread.status === "solved" ? "open" : "solved", author: defaultAuthor });
         return;
       }
 
@@ -1699,7 +2117,8 @@
       }
     }
 
-    [listEl, notes].forEach(function (container) {
+    var library = session ? mountLibrary() : null;
+    [listEl, notes, library?.list].filter(Boolean).forEach(function (container) {
       container.addEventListener("click", handleThreadAction);
       container.addEventListener("keydown", function (e) {
         if (!e.target.closest("[data-ed-reply-input]") || e.isComposing) return;
@@ -1718,7 +2137,30 @@
 
     // Initial render
     renderDrawer();
-    if (session) mountLibrary();
+    mountExport();
+    // Reconcile changes made through a favorite in another tab or preview port.
+    var refreshId = 0;
+    async function refreshThreads() {
+      if (!session || isDirty || saving || document.hidden) return;
+      var id = ++refreshId, before = state;
+      try {
+        var response = await post("/threads", {});
+        if (!response.ok) return;
+        var fresh = await response.json();
+        if (id !== refreshId || before !== state || isDirty || saving || !fresh.threads) return;
+        if (fresh.updatedAt !== state.updatedAt || fresh.threads.length !== state.threads.length) {
+          var ids = new Set(state.threads.concat(fresh.threads).map(t => t.id));
+          state = fresh;
+          undoStack.length = redoStack.length = 0;
+          ids.forEach(key => notebook?.refreshThread(key));
+          renderDrawer();
+        }
+        library?.refresh();
+      } catch (_) {}
+    }
+    window.addEventListener("focus", refreshThreads);
+    document.addEventListener("visibilitychange", refreshThreads);
+    window.addEventListener("pageshow", e => { if (e.persisted) refreshThreads(); });
     rememberReading();
 
     // Expose tiny test/inspection API

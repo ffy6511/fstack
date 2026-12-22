@@ -32,15 +32,15 @@ flowchart LR
 ```
 
 - Never put `language-*` on `<pre class="mermaid">`.
-- Keep the scaffold's `data-mermaid-src` backup before `mermaid.run()` so saving comment edits back to HTML restores clean Mermaid source automatically.
+- Keep the reader’s `data-mermaid-src` backup before `mermaid.run()` so saving comment edits back to HTML restores clean Mermaid source automatically.
 - Keep the scaffold's **click-to-zoom lightbox** (`+/-` / `0` / `Esc` / backdrop close). Do not invent a second overlay.
 
 **Mermaid syntax that breaks (shows “Syntax error in text”):**
 - Always quote node labels containing `()`, `/`, `:`, or `&` (`A["Label (info)"]`).
 - In `sequenceDiagram`, quote aliases containing `.` or `/` (`participant A as "attempt.py"`) and avoid `()` inside message text.
-- Render each `.mermaid` node inside its own `try/catch` (already built into `scaffold.html`).
+- Render each `.mermaid` node inside its own `try/catch` (handled by `assets/editorial.js`).
 
-## Hand-Built Visuals (CSS Built Into `scaffold.html`)
+## Hand-Built Visuals (shared styles in `assets/editorial.css`)
 
 ### Mass Columns (`.mass-grid` — full width, max 3 columns)
 ```html

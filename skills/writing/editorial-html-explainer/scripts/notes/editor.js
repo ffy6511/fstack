@@ -1,3 +1,4 @@
+import { noteAnnotations } from "./annotations.js";
 import { createReferences } from "./references.js";
 import { createOutline } from "./outline.js";
 import { Editor } from "@tiptap/core";
@@ -25,14 +26,26 @@ function button(name, title, glyph, run) {
   return el;
 }
 
-// Keep Markdown outside the annotation history. A server session has one
-// fixed sidecar, while a standalone copy keeps a browser-local note.
+const draftKey = "ed-note-v1:" + location.pathname;
+function readDraft() {
+  try { return JSON.parse(localStorage.getItem(draftKey)); } catch { return null; }
+}
+async function readBase(post) {
+  if (post) {
+    const response = await post("/notes", {});
+    if (!response.ok) throw new Error("读取全文笔记失败");
+    return (await response.json()).markdown;
+  }
+  const data = document.getElementById("editorial-notes-data");
+  return data ? JSON.parse(data.textContent).markdown : "";
+}
+
+// Export can read a note without mounting the editor or updating its sidecar.
+window.readEditorialNote = async (post, notebook) =>
+  notebook?.getMarkdown() ?? readDraft()?.markdown ?? readBase(post);
+
 window.mountEditorialNotes = function ({ panel, post, filename, close, annotations }) {
   const name = filename.replace(/\.html?$/i, ".notes.md");
-  const draftKey = "ed-note-v1:" + location.pathname;
-  const readDraft = () => {
-    try { return JSON.parse(localStorage.getItem(draftKey)); } catch { return null; }
-  };
   let editor, base = "", markdown = "", timer, sending = false, sourceMode = false;
   let ready = false, loading = false, conflict = false;
   panel.innerHTML = `
@@ -50,6 +63,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
     <div class="en-bottom"><div class="en-views"></div><span class="en-status" role="status"></span><span class="en-count"></span></div>`;
   const $ = sel => panel.querySelector(sel);
   const status = $(".en-status"), rich = $(".en-rich"), source = $(".en-source");
+  const marks = noteAnnotations(annotations);
   const refs = createReferences({ panel, rich, source, annotations, getEditor: () => editor });
   const updateOutline = createOutline({ panel, rich, source, focusEditor });
   const bar = $(".en-format"), row = $(".en-visible"), extra = $(".en-extra");
@@ -270,7 +284,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
       element: rich, injectCSS: false,
       extensions: markdownExtensions(refs.extension),
       content: markdown, contentType: "markdown",
-      editorProps: markdownProps("全文笔记正文", () => editor),
+      editorProps: { ...markdownProps("全文笔记正文", () => editor), decorations: marks.paint },
       onUpdate({ editor }) { if (!sourceMode && ready) changed(editor.getMarkdown()); },
       onTransaction({ editor, transaction }) {
         refresh();
@@ -320,6 +334,19 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
       run(actions.find(item => item[0] === command));
     }
   });
+  let targetId;
+  function reveal(id) {
+    if (!ready) { targetId = id; return; }
+    if (sourceMode) switcher.click();
+    const el = rich.querySelector('.ed-hl[data-comment-id="' + CSS.escape(id) + '"]');
+    if (!el) { message("笔记中未找到原文"); return; }
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    // Animate without changing ProseMirror's managed DOM.
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      el.animate([{ boxShadow: "0 0 0 4px var(--brand-color)" },
+                  { boxShadow: "0 0 0 0 transparent" }], { duration: 900, easing: "ease-out" });
+    }
+  }
   async function open() {
     if (loading) return;
     if (ready) { fit(); focusEditor(); return; }
@@ -328,11 +355,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
     message("正在读取…");
     const draft = readDraft();
     try {
-      if (post) {
-        const response = await post("/notes", {});
-        if (!response.ok) throw new Error();
-        base = (await response.json()).markdown;
-      }
+      base = await readBase(post);
       markdown = draft?.markdown ?? base;
       try {
         initEditor();
@@ -350,6 +373,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
       } else if (post) cache();
       fit();
       if (!panel.hidden) focusEditor();
+      if (targetId) { const id = targetId; targetId = null; requestAnimationFrame(() => reveal(id)); }
     } catch {
       message("读取失败，请重试", true);
       if (draft) { markdown = draft.markdown; download.disabled = false; }
@@ -357,5 +381,10 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
   }
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
-  return { open, flush, refreshThread: refs.refreshThread };
+  return {
+    open, flush, reveal,
+    getMarkdown: () => ready ? markdown : undefined,
+    capture: () => !sourceMode && editor && marks.capture(editor),
+    refreshThread(id) { refs.refreshThread(id); marks.refresh(editor); }
+  };
 };

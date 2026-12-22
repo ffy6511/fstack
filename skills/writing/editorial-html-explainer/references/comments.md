@@ -1,13 +1,13 @@
 # Select-and-Comment Threads (Quiet-Style) & Agent Feedback Loop
 
-Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds a Quiet-style inline annotation & comment-thread system (`assets/comments.css` + `assets/comments.js`) so the reader can select any passage, leave questions or revision requests in multi-turn threads, save back to the HTML file, and ask an Agent: **"阅读这个 html 中的评论并反馈"**.
+Every page built from [../assets/scaffold.html](../assets/scaffold.html) uses a shared Quiet-style annotation & comment-thread system (`assets/comments.css` + `assets/comments.js`) so the reader can select any passage, leave questions or revision requests in multi-turn threads, save back to the HTML file, and ask an Agent: **"阅读这个 html 中的评论并反馈"**.
 
 ---
 
 ## Reader Interaction (Quiet.md Parity)
 
 1. **划词评论 (Select to comment)**
-   - Selecting text inside `<main>` opens a toolbar with five overlapping color dots, **复制** (`C`) and **评论** (`N`). Hover or focus the dots to expand them leftward. Touch screens show the expanded palette.
+   - Selecting text inside `<main>` opens a toolbar with five overlapping color dots, **☆**, **复制** (`C`) and **评论** (`N`). Hover or focus the dots to expand them leftward. Touch screens show the expanded palette.
    - Click a dot or press `1–5` for yellow, green, blue, pink or purple. Select the same passage again to change its color. Click its mark to jump to the sidebar and choose **添加批注** to start a discussion.
    - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) focuses a floating composer above the marked selection, or below it when space is tight. Press ⌘Enter or Ctrl+Enter to submit and release focus. Enter starts a paragraph and Shift+Enter inserts a line break. Escape cancels and removes the draft highlight. The active dock stays in place throughout.
    - Clicking `复制` or pressing `C` copies the selected text to the clipboard with instant confirmation.
@@ -23,7 +23,7 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
    - Multi-turn replies (`回复` button per thread), `解决 ✓` / `重新打开`, `删除`, and status filters (`全部` / `高亮` / `未解决` / `已解决`).
    - Open **设置** in the top bar and choose **右侧** or **底部** under **侧栏布局**. Drag the left or top edge or focus the divider and use the arrow keys. The directory, annotations and full notes share this position and remember the two sizes independently. The same browser profile shares these three preferences and both theme choices across review URLs. Keep the author, article data, notes and access token out of preference cookies.
    - Click **删除** once to show **确认** on that button. Click again to delete. Escape or a click elsewhere cancels the confirmation.
-   - **⌘Z** undoes and **⇧⌘Z** redoes the last highlight, color, comment, reply, status change or deletion. Ctrl works in place of ⌘. Text fields keep native undo. New edits clear redo. The two stacks last until reload and retain up to 100 edits. Changes made through undo and redo follow the active saving mode.
+   - **⌘Z** undoes and **⇧⌘Z** redoes the last local highlight, color, favorite, thread tag, comment, reply, status change or deletion. Ctrl works in place of ⌘. Text fields keep native undo. New edits clear redo. The two stacks retain up to 100 edits and reset on reload or receipt of external thread changes. Changes made through undo and redo follow the active saving mode.
    - Replies authored by an Agent (`Antigravity`, `Claude`, `Codex`, `Gemini`, `GPT`, `Agent`, `Assistant`) automatically receive an accent wash and `· Agent` tag.
 4. **Saving & Agent Handoff**
    - Through the skill’s local review URL, creating or recoloring a highlight, sending a comment or reply, solving, reopening, or deleting a thread automatically updates the original HTML. Unsent text stays in the composer.
@@ -34,30 +34,35 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 
 ## Saving modes
 
-**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session starts on a random `127.0.0.1` port and can open other registered articles. Each article gets a separate session token. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. The document’s only companion file is its Markdown notebook.
+**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). All articles share one loopback server on port `56171`. A single library secret and the resolved file path determine each private URL. Launching another article reuses the running service. Moving the file or replacing the registry changes its URL. Keep it local. The script checks the host, origin, and token on writes. The document’s only companion file is its Markdown notebook.
 
 - The page sends ordered edits to `POST /comments`. The server reads the latest HTML from disk, applies the edits by thread and reply ID, and replaces only the JSON inside `#editorial-comments-data`. This preserves external prose edits, Agent replies, Mermaid sources, and review decisions. Review cards keep their own [save workflow](review-mode.md).
-- Wait for **高亮与批注已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, copy the pending comments before closing or reloading, then relaunch the file. A new URL has a separate session.
-- The page sends a heartbeat every minute. The server stops after 30 idle minutes. Refresh the review URL to see external edits. For an older generated page, use the latest scaffold and inline comment assets, preserving the article, navigation targets and embedded JSON, before launching autosave. Restart servers using an older edit protocol before opening the updated page. Undo can remove a reply by ID, clear a color, or restore a deleted thread with its original ID.
+- Wait for **高亮与批注已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, leave the tab open and relaunch any article in the same library. Retry the pending saves in the original tab.
+- The server stays available when idle. Refresh the same tab to load changes to the article, shared assets or Python request handlers. A process restart retains the same URLs. For an older generated page, use the latest scaffold and shared asset references, preserving the article, navigation targets and embedded JSON, before launching autosave. Undo can remove a reply by ID, clear a color, or restore a deleted thread with its original ID.
 
-**Standalone HTML.** Opening the file directly or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
+**Direct file access.** Opening the file directly with its linked assets or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
 
 ## Local library and reading position
 
 The server registers trusted files by resolved path in `$XDG_DATA_HOME/editorial-html-explainer/library.sqlite3` (default `~/.local/share/editorial-html-explainer/library.sqlite3`). It stores title, path, last open time and reading position. No background directory scan runs. The library is shared across local preview sessions for this OS user. Treat review URLs as private access to the registered library.
+
+- Press **⌘P** or **Ctrl+P** for **文章 / 收藏**. In **文章**, use **···** to set a display name and tags. These stay in the registry. Removing an entry hides it and its favorites without changing either file. Launching or registering that file again restores the entry.
+- In the article or rich Markdown, select text and press **☆** to favorite a new yellow highlight or toggle an existing thread. The hover preview and thread cards offer the same star. Removing the star keeps the passage, color, tags and replies. Deleting a thread removes its favorite. Undo restores both.
+- **收藏** lists starred threads by most recent star. Filter by keywords, color or **#标签**. Multiple active tags must all match, using both article and thread tags. Click the passage or its source to jump, or ⌘/Ctrl-click to open another tab. Edit the original reply, color, status or tags directly on its card. The server scopes edits by document token and thread ID. Returning to an open article refreshes changed threads when no saves are pending.
+- Thread metadata lives in the embedded JSON. `favoritedAt` is an optional UTC timestamp. `tags` is an optional list of strings. Markdown selections use `anchor.source = "note"` with quote, offset and surrounding text. The [rich editor](../scripts/notes/annotations.js) renders them as decorations. The Markdown remains clean. Keep the HTML with its matching notebook for navigation.
 
 - **搜索文章** loads the current list via authenticated `POST /library`. Filter by title, filename or folder. Click to navigate in place, ⌘/Ctrl-click for another tab. Arrow keys select a result, Enter opens it and Escape closes search. Missing files are hidden. The browser never supplies a filesystem path to open. Standalone exports omit the temporary results and links.
 - `POST /position` reads or saves the current article's section, block and relative location. If the block disappears, the reader falls back to page progress. Direct chapter links open at the specified anchor. Standalone pages use browser storage keyed by pathname when available and omit the local library.
 
 ## Full notes
 
-**全文笔记** opens a rich Markdown editor with one compact toolbar. Download and Close stay at the right end of the row. Format controls move into **更多** as the available width shrinks. Select text to format it, expand the overflow menu for more commands, or switch to Markdown source at the bottom. In the rich editor, click a web link to open it in a new tab. Drag across the text to select it. Images use URLs. The Markdown download button exports the current draft. Notes stay out of thread counts, Agent handoffs and HTML exports.
+**全文笔记** opens a rich Markdown editor with one compact toolbar. Download and Close stay at the right end of the row. Format controls move into **更多** as the available width shrinks. Select text to format it, expand the overflow menu for more commands, or switch to Markdown source at the bottom. In the rich editor, click a web link to open it in a new tab. Drag across the text to select it. Images use URLs. The Markdown download button exports the current draft. Notes stay out of thread counts and Agent handoffs.
 
 - Three nonempty headings reveal a compact outline on the right edge of the note, in both rich text and source mode. Hover or focus the markers to see labels. Selecting a heading scrolls just the note. The outline follows edits, scroll and dock resizing.
 - The local server handles reads and writes through the same authenticated session at `POST /notes`. It derives `<stem>.notes.md` from the HTML path and creates it on the first nonempty edit. Opening an existing note leaves its bytes untouched. Wait for **已保存** before closing.
 - The browser caches pending edits locally. Use **重试保存** after a failed write. If the disk copy changed elsewhere, download the draft, check the download, then refresh to read the disk copy and merge your edits. Download pending edits before moving to a new server URL.
 - On a standalone page, notes stay in browser storage. Download Markdown to keep a separate file.
-- The inline bundle runs offline. To rebuild it after changing [editor.js](../scripts/notes/editor.js), [markdown.js](../scripts/notes/markdown.js) or related modules, run `npm install && npm run build` inside `scripts/notes`. Inline the updated `assets/notes.min.js` before `assets/comments.js`. Reading and serving the HTML require no Node installation.
+- To rebuild the shared notebook bundle after changing [editor.js](../scripts/notes/editor.js), [markdown.js](../scripts/notes/markdown.js) or related modules, run `npm install && npm run build` inside `scripts/notes`. Refresh the preview to use the new bundle. The scaffold loads it before `assets/comments.js`. Use **设置 → 导出独立 HTML** for sharing. Both export checkboxes start unchecked. **高亮与批注** includes article threads. **全文笔记** embeds the current Markdown, replacing private `[[@…]]` references with a short notice when annotations are excluded. Select both to include annotations anchored in the note and keep live references. The exported copy embeds the shared reader assets and retains external services and CDN links. The original HTML and Markdown sidecar stay untouched. Reading and serving the HTML require no Node installation.
 
 ### Article references in notes
 
@@ -110,6 +115,10 @@ All persisted comments live inside one `<script>` block near the bottom of `<bod
 | `id` | Unique thread id (`c_…`) |
 | `status` | `"highlight"` for a color mark with empty `replies`, `"open"` after its first comment, or `"solved"` |
 | `color` | Optional. Preserve `yellow`, `green`, `blue`, `pink` or `purple` across replies and status changes. |
+| `favoritedAt` | UTC timestamp for a starred thread. Absent for an ordinary highlight or discussion. |
+| `tags` | Optional array of thread tags. Article tags live in the registry. |
+| `anchor.source` | `"note"` for a rich Markdown passage. Absent for article text. |
+| `anchor.offset` / `sectionTitle` | Optional note text offset and human-readable source heading. |
 | `anchor.type` | `"text"` (inline selection) or `"page"` (全文评论) |
 | `anchor.sectionId` | Nearest `<section id>` / `<article id>` for scoped resilient re-anchoring |
 | `anchor.quote` / `prefix` / `suffix` | Exact selected text + up to 28 chars of surrounding context |

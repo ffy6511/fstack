@@ -1,6 +1,6 @@
 # Style — Editorial Print Tokens, 3 Theme Presets, Typography & Layout
 
-Adopted from Agentero's `paper-html-explainer` design system + Agentero's `tweakcn-themes.json` presets (`minimal`, `claude`, `nature`). Copy [../assets/scaffold.html](../assets/scaffold.html) and keep these decisions intact.
+Adopted from Agentero's `paper-html-explainer` design system + Agentero's `tweakcn-themes.json` presets (`minimal`, `claude`, `nature`). Use [../assets/editorial.css](../assets/editorial.css) for shared design changes and [../assets/scaffold.html](../assets/scaffold.html) for document structure. Keep article-specific rules outside the two shared stylesheets.
 
 ## Core Design Principles
 
@@ -48,9 +48,9 @@ aside#notes.ed-drawer (editor loads on first open)
 
 - Keep the five reading controls visible at every width. On review URLs, prepend the **搜索文章** button to the tools. Collapse it to a magnifier on narrow screens. Show the title and path of each match, mark the current article and keep the list scrollable. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
 - Contents, annotations and full notes share one dock on the right or across the bottom. Only one pane opens at a time. Reserve the right width or bottom height on `.pe-reading` and account for the bottom pane in scroll padding. Keep `#directory` as an aside. Only zoom previews use modal dialogs.
-- Keep a single settings list in the topbar. Its two rows contain **侧栏布局** (右侧 or 底部) and **明暗主题** (浅色 or 深色). Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
+- Keep a single settings list in the topbar. It includes **侧栏布局** (右侧 or 底部), **明暗主题** (浅色 or 深色) and **导出独立 HTML**. Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
 - Preserve the reading position when the dock moves or changes size. Keep the active line above the bottom divider. Anchor the selection or clicked mark first, then a character or figure near the upper third of the reading area. Respect page boundaries and explicit navigation.
-- Inline links inherit the surrounding font size, including inside `.margin` and `.meta`. Use color and underline for emphasis.
+- Inline links inherit the surrounding font size, including inside `.margin` and `.meta`. Show the theme accent at rest. Underline body links, section jumps and footer links only on hover or keyboard focus. For cards, apply this treatment to the title and preserve contrast on filled backgrounds.
 - Container queries adapt the article and sidebar as the available width changes. The directory tracks the current section and article and expands the active section’s `.sub` links.
 
 ## Page Spine (Explainer)

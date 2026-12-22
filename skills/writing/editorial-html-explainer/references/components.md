@@ -1,6 +1,6 @@
 # Component Catalog (Ported from `paper-html-explainer`)
 
-All CSS and JS hooks for these components are already built into [../assets/scaffold.html](../assets/scaffold.html). Pick only the components that clarify your topic—do not force every widget onto every page.
+Component styles live in [../assets/editorial.css](../assets/editorial.css) and behavior lives in [../assets/editorial.js](../assets/editorial.js). Pick only the components that clarify your topic—do not force every widget onto every page.
 
 ---
 
