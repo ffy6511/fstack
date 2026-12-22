@@ -248,11 +248,10 @@
     var notebook;
     var activePane = null;
     // All views share the same dock. Remember each orientation's size separately.
+    var prefs = global.editorialPreferences;
     var dockKey = "ed-dock-position-v1";
-    var bottom = safeGet(dockKey) === "bottom";
     var widthKey = "ed-dock-ratio-v1", heightKey = "ed-dock-height-v1";
-    var widthRatio = Number(safeGet(widthKey)) || null;
-    var heightRatio = Number(safeGet(heightKey)) || null;
+    var bottom = false, widthRatio = null, heightRatio = null;
     var divider = document.createElement("div");
     divider.className = "ed-divider";
     divider.tabIndex = 0;
@@ -265,17 +264,28 @@
         button.setAttribute("aria-pressed", String((button.dataset.dockPosition === "bottom") === bottom));
       });
     }
-    showPosition();
+    function applyDock(next, width, height) {
+      if (next === bottom && width === widthRatio && height === heightRatio) return;
+      var point = activePane && readingPosition();
+      bottom = next;
+      widthRatio = width;
+      heightRatio = height;
+      showPosition();
+      layoutDock();
+      if (point) restoreReading(point);
+    }
+    function refreshDock() {
+      if (drag) return;
+      var position = prefs.get(dockKey);
+      applyDock(position ? position === "bottom" : bottom,
+        Number(prefs.get(widthKey)) || widthRatio, Number(prefs.get(heightKey)) || heightRatio);
+    }
+    refreshDock();
+    prefs.onRefresh(refreshDock);
     positions.forEach(function (button) {
       button.addEventListener("click", function () {
-        var next = button.dataset.dockPosition === "bottom";
-        if (next === bottom) return;
-        var point = activePane && readingPosition();
-        bottom = next;
-        safeSet(dockKey, button.dataset.dockPosition);
-        showPosition();
-        layoutDock();
-        if (point) restoreReading(point);
+        prefs.set(dockKey, button.dataset.dockPosition);
+        applyDock(button.dataset.dockPosition === "bottom", widthRatio, heightRatio);
       });
     });
     function layoutDock() {
@@ -420,7 +430,7 @@
     }
     function saveSize() {
       var ratio = bottom ? heightRatio : widthRatio;
-      if (ratio) safeSet(bottom ? heightKey : widthKey, String(ratio));
+      if (ratio) prefs.set(bottom ? heightKey : widthKey, String(ratio));
     }
     function paneSize() {
       var box = activePane.getBoundingClientRect();

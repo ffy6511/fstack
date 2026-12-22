@@ -14,7 +14,7 @@ Adopted from Agentero's `paper-html-explainer` design system + Agentero's `tweak
 
 ## Three Switchable Theme Presets (`data-preset` × `data-theme`)
 
-Users open the palette icon `#preset-toggle` and choose a preset from `#preset-list` (`[data-preset-btn]`) and light/dark via `#settings-toggle` in the sticky topbar. Choice persists in guarded `localStorage` (`ed-preset-v1`, `ed-theme-v1`), while still honoring `agentero:theme` postMessage sync when embedded inside Agentero.
+Users open the palette icon `#preset-toggle` and choose a preset from `#preset-list` (`[data-preset-btn]`) and light/dark via `#settings-toggle` in the sticky topbar. Use the scaffold’s `editorialPreferences` for explicit choices (`ed-preset-v1`, `ed-theme-v1`) and dock settings. Local previews share these values across ports via cookies scoped to `/editorial/`. Use guarded `localStorage` for existing choices and standalone pages. Refresh on tab return. Follow system appearance until the reader chooses a mode. Keep `agentero:theme` overrides local to the embedded view.
 
 | Preset | Mode | `--paper` | `--ink` | `--brand` / `--primary` | Feel |
 | --- | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@ aside#notes.ed-drawer (editor loads on first open)
 
 - Keep all five icons visible at every width with accessible names and tooltips. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
 - Contents, annotations and full notes share one dock on the right or across the bottom. Only one pane opens at a time. Reserve the right width or bottom height on `.pe-reading` and account for the bottom pane in scroll padding. Keep `#directory` as an aside. Only zoom previews use modal dialogs.
-- Keep a single settings list in the topbar. Its two rows contain **侧栏布局** (右侧 or 底部) and **明暗主题** (浅色 or 深色). Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Save one shared dock position, a width ratio and a separate height ratio for the current origin.
+- Keep a single settings list in the topbar. Its two rows contain **侧栏布局** (右侧 or 底部) and **明暗主题** (浅色 or 深色). Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
 - Preserve the reading position when the dock moves or changes size. Keep the active line above the bottom divider. Anchor the selection or clicked mark first, then a character or figure near the upper third of the reading area. Respect page boundaries and explicit navigation.
 - Inline links inherit the surrounding font size, including inside `.margin` and `.meta`. Use color and underline for emphasis.
 - Container queries adapt the article and sidebar as the available width changes. The directory tracks the current section and article and expands the active section’s `.sub` links.

@@ -20,7 +20,7 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
    - If the anchored text was later rewritten or deleted by an Agent, the thread stays intact and displays `原文已删除「…」`.
 3. **Thread Lifecycle**
    - Multi-turn replies (`回复` button per thread), `解决 ✓` / `重新打开`, `删除`, and status filters (`全部` / `高亮` / `未解决` / `已解决`).
-   - Open **设置** in the top bar and choose **右侧** or **底部** under **侧栏布局**. Drag the left or top edge or focus the divider and use the arrow keys. The directory, annotations and full notes share this position and remember the two sizes independently.
+   - Open **设置** in the top bar and choose **右侧** or **底部** under **侧栏布局**. Drag the left or top edge or focus the divider and use the arrow keys. The directory, annotations and full notes share this position and remember the two sizes independently. The same browser profile shares these three preferences and both theme choices across review URLs. Keep the author, article data, notes and access token out of preference cookies.
    - Click **删除** once to show **确认** on that button. Click again to delete. Escape or a click elsewhere cancels the confirmation.
    - **⌘Z** undoes and **⇧⌘Z** redoes the last highlight, color, comment, reply, status change or deletion. Ctrl works in place of ⌘. Text fields keep native undo. New edits clear redo. The two stacks last until reload and retain up to 100 edits. Changes made through undo and redo follow the active saving mode.
    - Replies authored by an Agent (`Antigravity`, `Claude`, `Codex`, `Gemini`, `GPT`, `Agent`, `Assistant`) automatically receive an accent wash and `· Agent` tag.

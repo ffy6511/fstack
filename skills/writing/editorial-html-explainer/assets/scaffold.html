@@ -1069,8 +1069,56 @@
     const mediaDark = matchMedia("(prefers-color-scheme: dark)");
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
-    function safeGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
-    function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+    // Each review server uses a new port. Only display choices cross that boundary.
+    const localPreview = location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+      /^\/editorial\/[a-f0-9]{48}\//.test(location.pathname);
+    const PRESETS = new Set(["minimal", "claude", "nature"]);
+    const ratio = value => /^0\.\d+$/.test(value) && Number(value) > 0 && Number(value) < 1;
+    const choices = new Map([
+      ["ed-preset-v1", value => PRESETS.has(value)],
+      ["ed-theme-v1", value => value === "light" || value === "dark"],
+      ["ed-dock-position-v1", value => value === "right" || value === "bottom"],
+      ["ed-dock-ratio-v1", ratio],
+      ["ed-dock-height-v1", ratio]
+    ]);
+    function shareChoice(key, value) {
+      try {
+        document.cookie = key + "=" + value + "; Path=/editorial/; Max-Age=31536000; SameSite=Strict";
+      } catch (_) {}
+    }
+    const prefs = window.editorialPreferences = {
+      get(key) {
+        const valid = choices.get(key);
+        if (!valid) return null;
+        if (localPreview) {
+          try {
+            const entry = document.cookie.split(/;\s*/).find(item => item.startsWith(key + "="));
+            const value = entry?.slice(key.length + 1);
+            if (valid(value)) return value;
+          } catch (_) {}
+        }
+        try {
+          const value = localStorage.getItem(key);
+          if (valid(value)) {
+            if (localPreview) shareChoice(key, value);
+            return value;
+          }
+        } catch (_) {}
+        return null;
+      },
+      set(key, value) {
+        if (!choices.get(key)?.(value)) return;
+        if (localPreview) shareChoice(key, value);
+        try { localStorage.setItem(key, value); } catch (_) {}
+      },
+      onRefresh(refresh) {
+        window.addEventListener("pageshow", refresh);
+        window.addEventListener("focus", refresh);
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden) refresh();
+        });
+      }
+    };
 
     // 1. Highlight.js (ordinary code blocks only; never touch pre.mermaid or .text-diff)
     document.addEventListener("DOMContentLoaded", () => {
@@ -1088,7 +1136,6 @@
       });
     }
 
-    const PRESETS = new Set(["minimal", "claude", "nature"]);
     function applyPreset(name, persist) {
       const p = PRESETS.has(name) ? name : "minimal";
       root.style.removeProperty("--brand");
@@ -1097,7 +1144,7 @@
       $$("[data-preset-btn]").forEach((b) => {
         b.setAttribute("aria-pressed", String(b.getAttribute("data-preset-btn") === p));
       });
-      if (persist) safeSet("ed-preset-v1", p);
+      if (persist) prefs.set("ed-preset-v1", p);
       syncActiveEqColor();
     }
     function applyTheme(mode, persist) {
@@ -1107,17 +1154,24 @@
       $$("[data-theme-mode]").forEach((btn) => {
         btn.setAttribute("aria-pressed", String(btn.dataset.themeMode === next));
       });
-      if (persist) safeSet("ed-theme-v1", root.dataset.theme);
+      if (persist) prefs.set("ed-theme-v1", root.dataset.theme);
       syncActiveEqColor();
       if (changed) window.__renderMermaid?.();
     }
 
     let hostSynced = false;
-    applyPreset(safeGet("ed-preset-v1") || root.dataset.preset || "minimal", false);
-    applyTheme(safeGet("ed-theme-v1") || (mediaDark.matches ? "dark" : "light"), false);
+    applyPreset(prefs.get("ed-preset-v1") || root.dataset.preset || "minimal", false);
+    applyTheme(prefs.get("ed-theme-v1") || (mediaDark.matches ? "dark" : "light"), false);
 
+    prefs.onRefresh(() => {
+      if (hostSynced) return;
+      const preset = prefs.get("ed-preset-v1");
+      const mode = prefs.get("ed-theme-v1");
+      if (preset && preset !== root.dataset.preset) applyPreset(preset, false);
+      if (mode && mode !== root.dataset.theme) applyTheme(mode, false);
+    });
     mediaDark.addEventListener("change", (e) => {
-      if (!hostSynced && !safeGet("ed-theme-v1")) applyTheme(e.matches ? "dark" : "light", false);
+      if (!hostSynced && !prefs.get("ed-theme-v1")) applyTheme(e.matches ? "dark" : "light", false);
     });
     $$("[data-theme-mode]").forEach((btn) => {
       btn.addEventListener("click", () => applyTheme(btn.dataset.themeMode, true));
