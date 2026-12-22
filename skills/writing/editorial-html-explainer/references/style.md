@@ -35,7 +35,7 @@ Shared restrained semantic tones (for callouts, equation terms, comment states, 
 
 ```
 header.pe-topbar (sticky, 62px)
-  brand | product title | theme palette | contents | annotations | full notes | settings
+  brand | product title | article search | theme palette | contents | annotations | full notes | settings
   #progress (2px reading bar)
 
 aside#directory.rail.pe-toc.ed-drawer (one nav, hidden initially)
@@ -46,7 +46,7 @@ aside#annotations.ed-drawer (mounted by comments.js)
 aside#notes.ed-drawer (editor loads on first open)
 ```
 
-- Keep all five icons visible at every width with accessible names and tooltips. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
+- Keep the five reading controls visible at every width. On review URLs, prepend the **搜索文章** button to the tools. Collapse it to a magnifier on narrow screens. Show the title and path of each match, mark the current article and keep the list scrollable. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
 - Contents, annotations and full notes share one dock on the right or across the bottom. Only one pane opens at a time. Reserve the right width or bottom height on `.pe-reading` and account for the bottom pane in scroll padding. Keep `#directory` as an aside. Only zoom previews use modal dialogs.
 - Keep a single settings list in the topbar. Its two rows contain **侧栏布局** (右侧 or 底部) and **明暗主题** (浅色 or 深色). Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
 - Preserve the reading position when the dock moves or changes size. Keep the active line above the bottom divider. Anchor the selection or clicked mark first, then a character or figure near the upper third of the reading area. Respect page boundaries and explicit navigation.

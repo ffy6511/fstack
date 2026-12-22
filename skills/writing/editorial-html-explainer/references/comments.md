@@ -33,13 +33,21 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 
 ## Saving modes
 
-**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session serves one trusted file on a random `127.0.0.1` port. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. The only companion file it accesses is the document’s Markdown notebook.
+**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session starts on a random `127.0.0.1` port and can open other registered articles. Each article gets a separate session token. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. The only companion file it accesses is the document’s Markdown notebook.
 
 - The page sends ordered edits to `POST /comments`. The server reads the latest HTML from disk, applies the edits by thread and reply ID, and replaces only the JSON inside `#editorial-comments-data`. This preserves external prose edits, Agent replies, Mermaid sources, and review decisions. Review cards keep their own [save workflow](review-mode.md).
 - Wait for **高亮与批注已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, copy the pending comments before closing or reloading, then relaunch the file. A new URL has a separate session.
 - The page sends a heartbeat every minute. The server stops after 30 idle minutes. Refresh the review URL to see external edits. For an older generated page, use the latest scaffold and inline comment assets, preserving the article, navigation targets and embedded JSON, before launching autosave. Restart servers using an older edit protocol before opening the updated page. Undo can remove a reply by ID, clear a color, or restore a deleted thread with its original ID.
 
 **Standalone HTML.** Opening the file directly or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
+
+
+## Local library and reading position
+
+The server registers trusted files by resolved path in `$XDG_DATA_HOME/editorial-html-explainer/library.sqlite3` (default `~/.local/share/editorial-html-explainer/library.sqlite3`). It stores title, path, last open time and reading position. No background directory scan runs. The library is shared across local preview sessions for this OS user. Treat review URLs as private access to the registered library.
+
+- **搜索文章** loads the current list via authenticated `POST /library`. Filter by title, filename or folder. Click to navigate in place, ⌘/Ctrl-click for another tab. Arrow keys select a result, Enter opens it and Escape closes search. Missing files are hidden. The browser never supplies a filesystem path to open. Standalone exports omit the temporary results and links.
+- `POST /position` reads or saves the current article's section, block and relative location. If the block disappears, the reader falls back to page progress. Direct chapter links open at the specified anchor. Standalone pages use browser storage keyed by pathname when available and omit the local library.
 
 ## Full notes
 

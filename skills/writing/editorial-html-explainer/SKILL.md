@@ -10,7 +10,7 @@ description: >
   bars, SVG plots, figures/lightbox, glossary tooltips), Mermaid 11 click-to-zoom
   diagrams, highlight.js code, and five-color highlights and Quiet-style comment threads that
   auto-save to the original HTML via a loopback server for Agent feedback ("阅读这个 html 中的评论并反馈").
-  Includes a separate rich Markdown notebook saved beside the article.
+  Includes a separate rich Markdown notebook saved beside the article, a searchable local library and per-file reading positions.
   Also covers review mode (decision cards + editable draft) and side-by-side text diff.
   Invoke with /editorial-html-explainer. Manual only — do not auto-run on
   generic "write HTML" or architecture-review requests.
@@ -38,7 +38,7 @@ One self-contained `.html`. Visual first, open-paper editorial print aesthetic, 
    - Start from [assets/scaffold.html](assets/scaffold.html).
    - Inline [assets/comments.css](assets/comments.css) at the `/* === INLINE assets/comments.css HERE === */` marker. At the script marker before `</body>`, inline [assets/notes.min.js](assets/notes.min.js) followed by [assets/comments.js](assets/comments.js) in separate script elements. Insert each file verbatim with a literal replacement or callback to preserve dollar signs in the bundled code.
    - Keep `<script id="editorial-comments-data" type="application/json">` in place so the user can select text, comment in threads, save back to the HTML file, and ask any Agent to read and reply.
-   - Wire section and article IDs to `#directory nav`. Keep the article and footer in `.pe-reading`. Keep `#index-open`, `#comments-toggle` and `#notes-toggle` adjacent in that order. Contents, annotations and full notes share a draggable dock. Use one top-right settings list for dock position and light/dark mode. Default to the right and allow switching to the full-width bottom dock. Keep the shared preference store in the scaffold. Local previews in the same browser profile remember the palette, light/dark mode, dock position, right width and bottom height across articles and ports. Keep notes, threads and reading position specific to each article.
+   - Wire section and article IDs to `#directory nav`. Keep the article and footer in `.pe-reading`. Keep `#index-open`, `#comments-toggle` and `#notes-toggle` adjacent in that order. Contents, annotations and full notes share a draggable dock. Use one top-right settings list for dock position and light/dark mode. Default to the right and allow switching to the full-width bottom dock. Keep the shared preference store in the scaffold. Local previews in the same browser profile remember the palette, light/dark mode, dock position, right width and bottom height across articles and ports. Keep notes, threads and reading position specific to each article. Leave the library control and reading restoration in the inline comment runtime.
 5. **Run the QA checklist below**, then launch the review URL as described below. Give the user the live review link for commenting and the absolute path to the standalone file.
 
 Default output: a path the user named; else next to the topic files, not inside an unrelated repo.
@@ -52,6 +52,8 @@ url="$(python3 scripts/serve_comments.py "$html")" && printf '%s\n' "$url" && op
 ```
 
 On other systems open the printed URL in the default browser. Do not use a static server. Use only trusted HTML with the current inline comment assets. If serving fails, fix missing assets or invalid comment JSON first. If Python or loopback is unavailable, open the standalone file and describe manual saving.
+
+Launching a finished article registers its absolute path and title in the local library. To add a trusted, compatible article without opening it, run `python3 scripts/serve_comments.py --register "$html"`. Use a temporary `XDG_DATA_HOME` for disposable QA servers. The library is shared across folders and preview ports. Only register finished, trusted files. The search button lets the reader switch documents without starting another server.
 
 While the page is open it keeps the server alive. After 30 minutes without requests the server exits. Run the command again to reopen the document with autosave. Opening the file directly uses the standalone fallback. See [comment persistence](references/comments.md#saving-modes) for failure recovery and the boundary with review decisions.
 
@@ -86,6 +88,7 @@ Verify and fix any failures in the same turn before opening:
 - The directory, annotations and full notes open on the right by default. Switch any pane to the bottom, check that it spans the viewport and that the article footer can scroll above it. The palette opens all three presets. Settings offers **侧栏布局** and **明暗主题** with the current choices selected. Escape closes only the active list.
 - Drag the divider in each pane. Check that position and both size ratios persist when switching panes or reloading. Open another article on a different review port in the same browser profile. Check all five preferences on first load and when returning to the first tab after a change. Check Left/Right on the right and Up/Down at the bottom, including both size limits. Midway through the article, keep the same text or figure at its screen height when opening, resizing or closing the pane. Check again after scrolling with the pane open.
 - Use ⌘Z and ⇧⌘Z to undo and redo annotations, including replies, colors, status changes and deletions. Leave native editing shortcuts intact inside text fields. Check that 删除 changes to 确认 in place, Escape or clicking elsewhere cancels, and a second click deletes without a modal. Check the saved result on a disposable copy after reload.
+- Check two registered files in different folders. Open **搜索文章**, filter by title or path, follow a result in the same tab and use ⌘/Ctrl-click for a new tab. Each article should resume independently after switching files or restarting the server. An explicit chapter link takes priority on initial navigation.
 - Creating a comment wraps `<mark class="ed-hl">`, renders the thread in the drawer, supports replies & solve/reopen, and `EditorialComments.buildCleanHtml()` produces clean HTML with updated `#editorial-comments-data` and unwrapped text / restored Mermaid source.
 - The local review URL enables automatic comment writes without a file picker. Test writes on a disposable copy only. A direct `file://` open still offers **保存到 HTML**.
 - Highlight.js touches only `pre code[class*='language-']` (never `pre.mermaid` or `.text-diff`); code blocks escape `<` / `>`.

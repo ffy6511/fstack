@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Serve one local explainer, its embedded annotations and its Markdown note."""
+"""Serve trusted local explainers with per-document annotations, notes and reading positions."""
 
 import argparse
+from contextlib import closing
+import html as markup
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -164,6 +167,75 @@ def note_request(document, request):
     return b""
 
 
+def library_db():
+    root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "editorial-html-explainer"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return sqlite3.connect(root / "library.sqlite3")
+
+
+def read_document(path):
+    if path.is_symlink() or not path.is_file() or path.resolve() != path:
+        raise ValueError("Expected a registered regular file")
+    html = path.read_bytes()
+    read_store(html)
+    if b"X-Editorial-Token" not in html:
+        raise ValueError("Inline the current assets/comments.js before serving this document")
+    return html
+
+
+def register(path, html):
+    match = re.search(rb"<title\b[^>]*>(.*?)</title\s*>", html, re.I | re.S)
+    title = markup.unescape(match[1].decode("utf-8")).strip() if match else path.stem
+    with closing(library_db()) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS articles (
+            path TEXT PRIMARY KEY, title TEXT NOT NULL, opened REAL DEFAULT 0, position TEXT
+        )""")
+        db.execute("""INSERT INTO articles(path, title) VALUES (?, ?)
+                      ON CONFLICT(path) DO UPDATE SET title=excluded.title""", (str(path), title))
+
+
+def document_route(server, path):
+    # A separate session token binds every API call to exactly one registered path.
+    if path not in server.routes:
+        token = secrets.token_hex(24)
+        route = "/editorial/" + token + "/" + quote(path.name)
+        server.routes[path] = route
+        server.documents[token] = path
+        server.pages[route] = path
+    return server.routes[path]
+
+
+def library_request(server, current):
+    items = []
+    with closing(library_db()) as db:
+        for name, title in db.execute("SELECT path,title FROM articles ORDER BY opened DESC, title"):
+            path = Path(name)
+            if not path.is_file() or path.is_symlink() or path.resolve() != path:
+                continue
+            display = "~/" + str(path.relative_to(Path.home())) if path.is_relative_to(Path.home()) else name
+            items.append(dict(title=title, path=display, current=path == current,
+                              url=document_route(server, path)))
+    return json.dumps(items, ensure_ascii=False).encode()
+
+
+def position_request(path, data):
+    with closing(library_db()) as db, db:
+        if data == {}:
+            row = db.execute("SELECT position FROM articles WHERE path=?", (str(path),)).fetchone()
+            return (row[0] or "null").encode()
+        if not isinstance(data, dict) or set(data) != {"section", "block", "progress", "fraction", "line"}:
+            raise ValueError("Invalid position")
+        for key in ("progress", "fraction", "line"):
+            if type(data[key]) not in (int, float) or not 0 <= data[key] <= 1:
+                raise ValueError(key)
+        if type(data["block"]) is not int or not -1 <= data["block"] <= 1000000:
+            raise ValueError("block")
+        if not isinstance(data["section"], str) or len(data["section"]) > 512:
+            raise ValueError("section")
+        db.execute("UPDATE articles SET position=? WHERE path=?", (json.dumps(data), str(path)))
+        return b""
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
@@ -182,22 +254,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         server = self.server
-        if self.headers.get("Host") != server.host or self.path != server.route:
+        document = server.pages.get(self.path)
+        if self.headers.get("Host") != server.host or document is None:
             return self.respond(404)
         try:
-            html = server.document.read_bytes()
-        except OSError:
+            html = read_document(document)
+            with closing(library_db()) as db, db:
+                db.execute("UPDATE articles SET opened=? WHERE path=?", (time.time(), str(document)))
+        except (OSError, ValueError):
             return self.respond(404)
         server.last_seen = time.monotonic()
         self.respond(200, html)
 
     def do_POST(self):
         server = self.server
+        document = server.documents.get(self.headers.get("X-Editorial-Token"))
         if (self.headers.get("Host") != server.host or
                 self.headers.get("Origin") != "http://" + server.host or
-                self.headers.get("X-Editorial-Token") != server.token):
+                document is None):
             return self.respond(403)
-        if self.path not in ("/ping", "/comments", "/notes"):
+        if self.path not in ("/ping", "/comments", "/notes", "/library", "/position"):
             return self.respond(404)
         server.last_seen = time.monotonic()
         if self.path == "/ping":
@@ -206,33 +282,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= MAX_BODY:
+            limit = 4096 if self.path in ("/position", "/library") else MAX_BODY
+            if not 0 < size <= limit:
                 return self.respond(413)
             payload = json.loads(self.rfile.read(size))
             result = b""
             with server.lock:
-                if self.path == "/notes":
-                    result = note_request(server.document, payload)
+                if self.path == "/library":
+                    result = library_request(server, document)
+                elif self.path == "/position":
+                    result = position_request(document, payload)
+                elif document.is_symlink() or document.resolve() != document:
+                    return self.respond(404)
+                elif self.path == "/notes":
+                    result = note_request(document, payload)
                 else:
-                    write_edits(server.document, payload)
+                    write_edits(document, payload)
         except (ValueError, KeyError, TypeError, RecursionError):
             return self.respond(409)
-        except OSError:
+        except (OSError, sqlite3.Error):
             return self.respond(500)
         self.respond(200 if result else 204, result, "application/json; charset=utf-8")
 
 
 def make_server(path):
-    html = path.read_bytes()
-    read_store(html)
-    if b"X-Editorial-Token" not in html:
-        raise ValueError("Inline the current assets/comments.js before serving this document")
+    register(path, read_document(path))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.document = path
     server.lock = threading.Lock()
     server.host = "127.0.0.1:" + str(server.server_port)
-    server.token = secrets.token_hex(24)
-    server.route = "/editorial/" + server.token + "/" + quote(path.name)
+    server.routes, server.documents, server.pages = {}, {}, {}
+    server.route = document_route(server, path)
     server.last_seen = time.monotonic()
     server.timeout = 5
     return server
@@ -241,11 +320,15 @@ def make_server(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("html", type=Path)
+    parser.add_argument("--register", action="store_true", help="Add a trusted explainer without opening it")
     parser.add_argument("--foreground", action="store_true", help="Keep the server in this process")
     args = parser.parse_args()
     path = args.html.resolve(strict=True)
     if path.suffix.lower() not in (".html", ".htm"):
         parser.error("Expected an HTML document")
+    if args.register:
+        register(path, read_document(path))
+        return
     if args.foreground:
         with make_server(path) as server:
             print("http://" + server.host + server.route, flush=True)

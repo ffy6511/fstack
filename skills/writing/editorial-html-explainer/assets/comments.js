@@ -679,6 +679,203 @@
       });
     }
 
+    // Only the local review server can resolve registered files.
+    function mountLibrary() {
+      var tools = document.querySelector(".pe-topbar .tools");
+      if (!tools) return;
+      var group = document.createElement("div");
+      group.id = "ed-library";
+      var icon = '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>';
+      group.innerHTML =
+        '<button type="button" id="library-toggle" aria-label="搜索文章" title="搜索文章" aria-expanded="false" aria-controls="library-panel">' +
+        icon + '<span>搜索文章</span></button>' +
+        '<div id="library-panel" role="search" aria-label="切换文章" hidden>' +
+          '<label>' + icon + '<input id="library-query" type="text" autocomplete="off" spellcheck="false" aria-label="搜索标题、文件名或目录" placeholder="搜索标题、文件名或目录"></label>' +
+          '<div id="library-results"></div>' +
+          '<div class="ed-library-footer"><span role="status"></span><span>⌘ / Ctrl + 单击在新标签页打开</span></div>' +
+        '</div>';
+      tools.prepend(group);
+      var toggle = group.querySelector("button");
+      var panel = group.querySelector("#library-panel");
+      var input = group.querySelector("input");
+      var list = group.querySelector("#library-results");
+      var status = group.querySelector('[role="status"]');
+      var entries = [];
+      var request = 0;
+      function close() {
+        request++;
+        panel.hidden = true;
+        toggle.setAttribute("aria-expanded", "false");
+      }
+      function render() {
+        var terms = input.value.trim().toLowerCase().split(/\s+/);
+        list.replaceChildren();
+        entries.forEach(function (item) {
+          var key = (item.title + " " + item.path).toLowerCase();
+          if (!terms.every(function (term) { return key.includes(term); })) return;
+          var link = document.createElement("a");
+          link.href = item.url;
+          link.title = item.path;
+          if (item.current) link.setAttribute("aria-current", "page");
+          var name = document.createElement("strong");
+          name.textContent = item.title;
+          var path = document.createElement("small");
+          path.textContent = item.path;
+          link.append(name, path);
+          list.appendChild(link);
+        });
+        list.scrollTop = 0;
+        status.textContent = list.childElementCount ? list.childElementCount + " 篇文章" : "没有匹配的文章";
+      }
+      toggle.addEventListener("click", async function () {
+        if (!panel.hidden) return close();
+        var id = ++request;
+        panel.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
+        input.value = "";
+        input.focus({ preventScroll: true });
+        entries = [];
+        list.replaceChildren();
+        status.textContent = "正在载入…";
+        try {
+          var response = await post("/library", {});
+          if (!response.ok) throw Error();
+          var data = await response.json();
+          if (id !== request) return;
+          entries = data;
+          render();
+        } catch (_) {
+          if (id === request) status.textContent = "请用新版预览服务重新打开文章";
+        }
+      });
+      input.addEventListener("input", render);
+      panel.addEventListener("keydown", function (e) {
+        if (e.isComposing) return;
+        var el = e.target;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+          toggle.focus({ preventScroll: true });
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          var next = e.key === "ArrowDown" ? (el === input ? list.firstElementChild : el.nextElementSibling)
+            : (el === input ? list.lastElementChild : el.previousElementSibling);
+          (next || input).focus();
+        } else if (e.key === "Enter" && el === input) {
+          e.preventDefault();
+          var link = list.firstElementChild;
+          if (!link) return;
+          if (e.metaKey || e.ctrlKey) window.open(link.href, "_blank", "noopener");
+          else link.click();
+        }
+      });
+      list.addEventListener("click", function (e) {
+        var link = e.target.closest("a");
+        if (!link) return;
+        if (e.metaKey || e.ctrlKey) {
+          e.preventDefault();
+          window.open(link.href, "_blank", "noopener");
+        } else if (link.hasAttribute("aria-current")) e.preventDefault();
+        close();
+      });
+      function dismiss(e) { if (!panel.hidden && !group.contains(e.target)) close(); }
+      document.addEventListener("pointerdown", dismiss);
+      document.addEventListener("focusin", dismiss);
+    }
+
+    // Anchor a point inside a paragraph or figure. A plain scroll offset drifts
+    // when the dock closes, the window changes width or diagrams finish loading.
+    function rememberReading() {
+      var key = "ed-reading-v1:" + location.pathname;
+      var blocks = "h1,h2,h3,h4,h5,h6,p,li,dt,dd,pre,figure,table,blockquote,aside,details";
+      var header = document.querySelector(".pe-topbar");
+      var timer, observer, dirty = false;
+      var navigation = performance.getEntriesByType("navigation")[0];
+      var resume = !location.hash || (navigation && navigation.type === "reload");
+      var lastY = scrollY;
+      function clamp(n) { return Math.max(0, Math.min(1, n)); }
+      function extent() { return Math.max(0, document.documentElement.scrollHeight - innerHeight); }
+      function band() {
+        var top = header ? header.getBoundingClientRect().bottom : 0;
+        return { top: top, height: Math.max(1, readingBottom() - top) };
+      }
+      function capture() {
+        var max = extent();
+        var progress = scrollY >= max - 1 && max > 0 ? 1 : clamp(scrollY / Math.max(1, max));
+        var pos = { progress: progress, section: "", block: -1, fraction: 0, line: 0.3 };
+        if (progress === 0 || progress === 1) return pos;
+        var view = band();
+        var y = view.top + view.height * pos.line;
+        var rect = main.getBoundingClientRect();
+        var hit = document.elementsFromPoint(rect.left + rect.width / 2, y).find(function (el) { return main.contains(el); });
+        var section = hit && hit.closest("article[id], section[id]");
+        if (!section) return pos;
+        var block = hit.closest("figure, table") || hit.closest(blocks);
+        if (block && section.contains(block)) {
+          pos.block = Array.prototype.indexOf.call(section.querySelectorAll(blocks), block);
+        }
+        var box = (pos.block < 0 ? section : block).getBoundingClientRect();
+        pos.section = section.id;
+        pos.fraction = clamp((y - box.top) / Math.max(1, box.height));
+        return pos;
+      }
+      function flush() {
+        clearTimeout(timer);
+        if (!dirty && scrollY === lastY) return;
+        dirty = false;
+        lastY = scrollY;
+        var pos = capture();
+        if (!session) return safeSet(key, JSON.stringify(pos));
+        post("/position", pos).catch(function () {});
+      }
+      function release() {
+        resume = false;
+        if (observer) observer.disconnect();
+      }
+      function restore(pos) {
+        if (!resume || !pos || !Number.isFinite(pos.progress)) return;
+        function align() {
+          if (!resume) return;
+          var section = pos.section && document.getElementById(pos.section);
+          var target = section && main.contains(section) &&
+            (pos.block < 0 ? section : section.querySelectorAll(blocks)[pos.block]);
+          var top = pos.progress * extent();
+          if (target && target.getBoundingClientRect().height) {
+            var box = target.getBoundingClientRect();
+            var view = band();
+            top = scrollY + box.top + box.height * pos.fraction - view.top - view.height * pos.line;
+          }
+          window.scrollTo({ top: top, behavior: "instant" });
+          lastY = scrollY;
+        }
+        align();
+        observer = new ResizeObserver(align);
+        observer.observe(main);
+        setTimeout(release, 5000);
+      }
+      ["wheel", "touchstart", "pointerdown", "keydown", "hashchange"].forEach(function (event) {
+        window.addEventListener(event, release, { once: true, passive: true });
+      });
+      window.addEventListener("scroll", function () {
+        if (scrollY === lastY) return;
+        release();
+        lastY = scrollY;
+        dirty = true;
+        clearTimeout(timer);
+        timer = setTimeout(flush, 350);
+      }, { passive: true });
+      window.addEventListener("pagehide", flush);
+      document.addEventListener("visibilitychange", function () { if (document.hidden) flush(); });
+      if (!resume) return;
+      if (session) {
+        post("/position", {}).then(function (response) {
+          if (response.ok) return response.json();
+        }).then(restore).catch(function () {});
+      } else {
+        try { restore(JSON.parse(safeGet(key))); } catch (_) {}
+      }
+    }
+
     async function flushChanges() {
       if (saving || !pending.length) return;
       saving = true;
@@ -1089,7 +1286,7 @@
       clone.querySelectorAll("#directory, #preset-list, #settings-list").forEach(function (el) { el.hidden = true; });
       clone.querySelectorAll(".tools [aria-expanded]").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
       // Remove comment runtime overlays from clone
-      clone.querySelectorAll(".ed-sel-bar, .ed-composer-slot, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
+      clone.querySelectorAll("#ed-library, .ed-sel-bar, .ed-composer-slot, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
       // Unwrap inline marks in clone so saved HTML text stays clean
       unwrapMarks(clone);
       // Restore clean Mermaid source so next load re-renders crisply
@@ -1436,6 +1633,8 @@
 
     // Initial render
     renderDrawer();
+    if (session) mountLibrary();
+    rememberReading();
 
     // Expose tiny test/inspection API
     global.EditorialComments = {
