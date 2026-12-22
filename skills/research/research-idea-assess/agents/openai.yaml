@@ -1,0 +1,4 @@
+interface:
+  display_name: "Research Idea Assessment"
+  short_description: "Compare research ideas in a commentable HTML report."
+  default_prompt: "Use $research-idea-assess to compare these research ideas and create an editorial HTML report with the cheapest decisive experiment."
