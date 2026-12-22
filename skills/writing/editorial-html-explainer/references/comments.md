@@ -9,7 +9,7 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 1. **划词评论 (Select to comment)**
    - Selecting text inside `<main>` opens a toolbar with five overlapping color dots, **复制** (`C`) and **评论** (`N`). Hover or focus the dots to expand them leftward. Touch screens show the expanded palette.
    - Click a dot or press `1–5` for yellow, green, blue, pink or purple. Select the same passage again to change its color. Click its mark to jump to the sidebar and choose **添加批注** to start a discussion.
-   - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) opens the **docked annotation pane** alongside the article, highlights the selected passage inline, and focuses the draft composer at the top of the pane.
+   - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) focuses a floating composer above the marked selection, or below it when space is tight. Press ⌘Enter or Ctrl+Enter to submit and release focus. Enter starts a paragraph and Shift+Enter inserts a line break. Escape cancels and removes the draft highlight. The active dock stays in place throughout.
    - Clicking `复制` or pressing `C` copies the selected text to the clipboard with instant confirmation.
    - Existing page-wide threads remain readable. Use **全文笔记** immediately to the right of **高亮与批注** for new document-wide notes. With no selection, `⌘⌥M` opens this notebook.
 2. **Inline Highlights & Bidirectional Jump**
@@ -19,6 +19,7 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
    - Clicking a `<mark>` opens the docked **高亮与批注** pane and focuses that thread; clicking a thread's quote jumps smoothly to `<mark>` and flashes it.
    - If the anchored text was later rewritten or deleted by an Agent, the thread stays intact and displays `原文已删除「…」`.
 3. **Thread Lifecycle**
+   - Comments and replies use rich Markdown without a toolbar. Type Markdown or use formatting shortcuts while composing or editing in the drawer, popover or an embedded thread. Save Markdown in the existing reply text and render it on display. Keep headings in embedded comments out of the notebook outline.
    - Multi-turn replies (`回复` button per thread), `解决 ✓` / `重新打开`, `删除`, and status filters (`全部` / `高亮` / `未解决` / `已解决`).
    - Open **设置** in the top bar and choose **右侧** or **底部** under **侧栏布局**. Drag the left or top edge or focus the divider and use the arrow keys. The directory, annotations and full notes share this position and remember the two sizes independently. The same browser profile shares these three preferences and both theme choices across review URLs. Keep the author, article data, notes and access token out of preference cookies.
    - Click **删除** once to show **确认** on that button. Click again to delete. Escape or a click elsewhere cancels the confirmation.
@@ -33,14 +34,13 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) embeds 
 
 ## Saving modes
 
-**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session starts on a random `127.0.0.1` port and can open other registered articles. Each article gets a separate session token. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. The only companion file it accesses is the document’s Markdown notebook.
+**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). Each session starts on a random `127.0.0.1` port and can open other registered articles. Each article gets a separate session token. The URL carries a random token. Keep it local. The script checks the host, origin, and token on writes. The document’s only companion file is its Markdown notebook.
 
 - The page sends ordered edits to `POST /comments`. The server reads the latest HTML from disk, applies the edits by thread and reply ID, and replaces only the JSON inside `#editorial-comments-data`. This preserves external prose edits, Agent replies, Mermaid sources, and review decisions. Review cards keep their own [save workflow](review-mode.md).
 - Wait for **高亮与批注已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, copy the pending comments before closing or reloading, then relaunch the file. A new URL has a separate session.
 - The page sends a heartbeat every minute. The server stops after 30 idle minutes. Refresh the review URL to see external edits. For an older generated page, use the latest scaffold and inline comment assets, preserving the article, navigation targets and embedded JSON, before launching autosave. Restart servers using an older edit protocol before opening the updated page. Undo can remove a reply by ID, clear a color, or restore a deleted thread with its original ID.
 
 **Standalone HTML.** Opening the file directly or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
-
 
 ## Local library and reading position
 
@@ -51,13 +51,21 @@ The server registers trusted files by resolved path in `$XDG_DATA_HOME/editorial
 
 ## Full notes
 
-**全文笔记** opens a rich Markdown editor with an Agentero-style formatting bar. Select text to format it, expand the overflow menu for more commands, or switch to Markdown source at the bottom. In the rich editor, click a web link to open it in a new tab. Drag across the text to select it. Images use URLs. The Markdown download button exports the current draft. Notes stay out of thread counts, Agent handoffs and HTML exports.
+**全文笔记** opens a rich Markdown editor with one compact toolbar. Download and Close stay at the right end of the row. Format controls move into **更多** as the available width shrinks. Select text to format it, expand the overflow menu for more commands, or switch to Markdown source at the bottom. In the rich editor, click a web link to open it in a new tab. Drag across the text to select it. Images use URLs. The Markdown download button exports the current draft. Notes stay out of thread counts, Agent handoffs and HTML exports.
 
 - Three nonempty headings reveal a compact outline on the right edge of the note, in both rich text and source mode. Hover or focus the markers to see labels. Selecting a heading scrolls just the note. The outline follows edits, scroll and dock resizing.
 - The local server handles reads and writes through the same authenticated session at `POST /notes`. It derives `<stem>.notes.md` from the HTML path and creates it on the first nonempty edit. Opening an existing note leaves its bytes untouched. Wait for **已保存** before closing.
 - The browser caches pending edits locally. Use **重试保存** after a failed write. If the disk copy changed elsewhere, download the draft, check the download, then refresh to read the disk copy and merge your edits. Download pending edits before moving to a new server URL.
 - On a standalone page, notes stay in browser storage. Download Markdown to keep a separate file.
-- The inline bundle runs offline. To rebuild it after changing [editor.js](../scripts/notes/editor.js), run `npm install && npm run build` inside `scripts/notes`. Inline the updated `assets/notes.min.js` before `assets/comments.js`. Reading and serving the HTML require no Node installation.
+- The inline bundle runs offline. To rebuild it after changing [editor.js](../scripts/notes/editor.js), [markdown.js](../scripts/notes/markdown.js) or related modules, run `npm install && npm run build` inside `scripts/notes`. Inline the updated `assets/notes.min.js` before `assets/comments.js`. Reading and serving the HTML require no Node installation.
+
+### Article references in notes
+
+Type `[[` in the rich editor or Markdown source to see the two reference types. Filter by typing, use the arrow keys to select a suggestion and press Enter or Tab to insert it. Escape dismisses the list.
+
+- `[[#` searches the current article’s sections and subsections. The editor shows a title and saves its stable target, for example `[[#midtrain]]`. Clicking the title scrolls the article with the note pane open.
+- `[[@` searches passages and replies, including highlights without comments. The rich editor always embeds the thread. Source mode stores only `[[@thread-id]]`. Multiple references to the same thread share one record. Use **编辑** and **保存** to update an existing reply in either view, or add a reply, change the highlight color, or resolve and reopen a discussion. **定位原文** jumps to the passage.
+- Removing a reference leaves the original annotation intact. Deleting the thread in **高亮与批注** leaves a visible missing-reference message in notes. Undoing deletion restores the embed. For edits to existing replies, the server checks the previous text before applying `editReply` and preserves the reply ID, author and date.
 
 ## Canonical Embedded JSON Schema
 

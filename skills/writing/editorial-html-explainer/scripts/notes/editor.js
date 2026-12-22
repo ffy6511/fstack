@@ -1,11 +1,7 @@
+import { createReferences } from "./references.js";
 import { createOutline } from "./outline.js";
 import { Editor } from "@tiptap/core";
-import { StarterKit } from "@tiptap/starter-kit";
-import { Markdown } from "@tiptap/markdown";
-import { Highlight } from "@tiptap/extension-highlight";
-import { Image } from "@tiptap/extension-image";
-import { TaskList, TaskItem } from "@tiptap/extension-list";
-import { TableKit } from "@tiptap/extension-table";
+import { markdownExtensions, markdownProps } from "./markdown.js";
 import {
   createElement, Heading1, Heading2, Heading3, TextQuote, Bold, Italic, Underline,
   Strikethrough, Code, Highlighter, List, ListOrdered, ListTodo, Image as Picture,
@@ -31,7 +27,7 @@ function button(name, title, glyph, run) {
 
 // Keep Markdown outside the annotation history. A server session has one
 // fixed sidecar, while a standalone copy keeps a browser-local note.
-window.mountEditorialNotes = function ({ panel, post, filename, close }) {
+window.mountEditorialNotes = function ({ panel, post, filename, close, annotations }) {
   const name = filename.replace(/\.html?$/i, ".notes.md");
   const draftKey = "ed-note-v1:" + location.pathname;
   const readDraft = () => {
@@ -40,25 +36,24 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
   let editor, base = "", markdown = "", timer, sending = false, sourceMode = false;
   let ready = false, loading = false, conflict = false;
   panel.innerHTML = `
-    <div class="ed-drawer-head"><div class="ed-drawer-title"><strong>全文笔记</strong></div><div class="en-head-tools"></div></div>
-    <div class="en-format" role="toolbar" aria-label="Markdown 格式"><div class="en-visible"></div><div class="en-extra" hidden></div></div>
+    <div class="en-toolbar">
+      <div class="en-format" role="toolbar" aria-label="Markdown 格式"><div class="en-visible"></div><div class="en-extra" hidden></div></div>
+      <div class="en-head-tools"></div>
+    </div>
     <form class="en-address" hidden><input type="url" placeholder="https://" aria-label="链接地址" required></form>
     <div class="en-workspace">
       <div class="en-body"><div class="en-rich"></div><textarea class="en-source" hidden aria-label="Markdown 源码" spellcheck="false" placeholder="用 Markdown 记录想法…"></textarea></div>
       <div class="en-measure" aria-hidden="true"></div>
       <nav class="en-toc" aria-label="笔记目录" hidden></nav>
     </div>
+    <div class="en-comment-warning" hidden role="alert">批注保存失败，请到「高亮与批注」重试。</div>
     <div class="en-bottom"><div class="en-views"></div><span class="en-status" role="status"></span><span class="en-count"></span></div>`;
   const $ = sel => panel.querySelector(sel);
   const status = $(".en-status"), rich = $(".en-rich"), source = $(".en-source");
+  const refs = createReferences({ panel, rich, source, annotations, getEditor: () => editor });
   const updateOutline = createOutline({ panel, rich, source, focusEditor });
   const bar = $(".en-format"), row = $(".en-visible"), extra = $(".en-extra");
   const form = $(".en-address"), url = form.querySelector("input");
-  const title = $(".ed-drawer-title");
-  title.title = name;
-  const file = document.createElement("small");
-  file.textContent = name;
-  title.append(file);
   const retry = button("retry", "重试保存", RotateCw, () => ready ? flush() : open());
   retry.hidden = true;
   const download = button("download", "下载 Markdown", Download, () => {
@@ -239,14 +234,14 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
   });
   const more = button("more", "更多格式", Ellipsis, () => menu(extra.hidden));
   more.setAttribute("aria-expanded", "false");
-  bar.append(more);
+  bar.insertBefore(more, extra);
   function menu(show) {
     extra.hidden = !show;
     more.setAttribute("aria-expanded", String(show));
   }
   function fit() {
     if (!bar.clientWidth) return;
-    const width = bar.clientWidth - 12;
+    const width = Math.floor(bar.getBoundingClientRect().width);
     const sizes = buttons.map(el => el.classList.contains("en-gap") ? 41 : 30);
     let space = width - (sizes.reduce((x, y) => x + y, 0) > width ? 30 : 0);
     buttons.forEach((el, i) => {
@@ -273,37 +268,14 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
   function initEditor() {
     editor = new Editor({
       element: rich, injectCSS: false,
-      extensions: [
-        StarterKit.configure({ link: { openOnClick: false }, trailingNode: false }),
-        Highlight, TaskList, TaskItem.configure({ nested: true }), Image, TableKit, Markdown
-      ],
+      extensions: markdownExtensions(refs.extension),
       content: markdown, contentType: "markdown",
-      editorProps: {
-        attributes: { "aria-label": "全文笔记正文", role: "textbox", "aria-multiline": "true" },
-        // Handle the completed click once, after the editor has processed text selection.
-        handleDOMEvents: {
-          click(view, event) {
-            const link = event.target.closest("a[href]");
-            if (!link || event.button !== 0 || event.defaultPrevented) return false;
-            event.preventDefault();
-            // ProseMirror selects the parent node on a modifier-click.
-            if (!view.state.selection.empty && !event.metaKey && !event.ctrlKey) return true;
-            if (link.getAttribute("href") && /^https?:$/i.test(link.protocol)) {
-              window.open(link.href, "_blank", "noopener,noreferrer");
-            }
-            return true;
-          }
-        },
-        handlePaste(view, event) {
-          const data = event.clipboardData;
-          const text = data?.getData("text/plain");
-          if (!text || data.getData("text/html") || view.state.selection.$from.parent.type.spec.code) return false;
-          if (!/(^|\n)(#{1,6} |[-*] |\d+\. |> |```)|\*\*.+\*\*|\[.+\]\(.+\)/.test(text)) return false;
-          return editor.commands.insertContent(text, { contentType: "markdown" });
-        }
-      },
+      editorProps: markdownProps("全文笔记正文", () => editor),
       onUpdate({ editor }) { if (!sourceMode && ready) changed(editor.getMarkdown()); },
-      onTransaction: refresh
+      onTransaction({ editor, transaction }) {
+        refresh();
+        if (transaction.docChanged || transaction.selectionSet) refs.suggest();
+      }
     });
     refresh();
   }
@@ -335,7 +307,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
   $(".en-views").append(switcher);
   source.addEventListener("input", () => changed(source.value));
   panel.addEventListener("keydown", e => {
-    if (e.isComposing || e.defaultPrevented) return;
+    if (e.isComposing || e.defaultPrevented || e.target.closest(".en-embed")) return;
     if (e.key === "Escape" && (!extra.hidden || !form.hidden)) {
       e.preventDefault(); menu(false); form.hidden = true; focusEditor();
     }
@@ -385,5 +357,5 @@ window.mountEditorialNotes = function ({ panel, post, filename, close }) {
   }
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
-  return { open, flush };
+  return { open, flush, refreshThread: refs.refreshThread };
 };

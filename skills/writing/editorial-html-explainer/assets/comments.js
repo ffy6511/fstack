@@ -34,15 +34,6 @@
       return String(iso);
     }
   }
-  function renderInlineMd(raw) {
-    var s = escHtml(raw || "");
-    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-    s = s.replace(/\n/g, "<br>");
-    return s;
-  }
-
   function storageKey() {
     var path = (location.pathname || "local").replace(/[^a-zA-Z0-9._/-]/g, "_");
     return "ed-comments-v1:" + path;
@@ -126,6 +117,7 @@
 
   function initEditorialComments() {
     var main = document.querySelector("main");
+    var md = global.editorialMarkdown;
     if (!main) return;
 
     // 1. State initialization & merge
@@ -153,7 +145,7 @@
     var fileHandle = null;
     var defaultAuthor = safeGet(authorKey()) || "User";
 
-    // 2. Mount UI chrome (selection bar + docked right split-pane with inline composer slot)
+    // 2. Mount UI chrome (selection toolbar, floating composer and shared dock)
     var selBar = document.createElement("div");
     selBar.className = "ed-sel-bar";
     selBar.hidden = true;
@@ -196,19 +188,6 @@
         '</div>' +
         '<label class="ed-author-wrap">署名<input class="ed-author-input" type="text" data-ed-drawer-author></label>' +
       '</div>' +
-      '<div class="ed-composer-slot" data-ed-composer-slot hidden>' +
-        '<div class="ed-composer">' +
-          '<div class="ed-composer-quote" data-ed-quote></div>' +
-          '<textarea rows="3" placeholder="写下你的批注或问题…（⌘↵ 发送）" data-ed-input></textarea>' +
-          '<div class="ed-composer-foot">' +
-            '<label class="ed-author-wrap">署名<input class="ed-author-input" type="text" data-ed-author></label>' +
-            '<div style="display:flex;gap:6px">' +
-              '<button type="button" class="ed-btn is-ghost" data-ed-cancel>取消</button>' +
-              '<button type="button" class="ed-btn is-primary" data-ed-submit>发送</button>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
       '<div class="ed-drawer-list" data-ed-list></div>' +
       '<div class="ed-drawer-foot">' +
         '<div class="ed-sync-row">' +
@@ -222,7 +201,20 @@
       '</div>';
     document.body.appendChild(drawer);
 
-    var composer = drawer.querySelector("[data-ed-composer-slot]");
+    var composer = document.createElement("div");
+    composer.className = "ed-composer";
+    composer.hidden = true;
+    composer.setAttribute("role", "dialog");
+    composer.setAttribute("aria-label", "新建批注");
+    composer.innerHTML =
+      '<div class="ed-composer-quote" data-ed-quote></div>' +
+      '<div class="ed-md-input" data-ed-input></div>' +
+      '<div class="ed-composer-foot">' +
+        '<label class="ed-author-wrap">署名<input class="ed-author-input" type="text" data-ed-author></label>' +
+        '<button type="button" class="ed-btn is-ghost" data-ed-cancel>取消 <kbd>Esc</kbd></button>' +
+        '<button type="button" class="ed-btn is-primary" data-ed-submit>发送 <kbd>⌘↵</kbd></button>' +
+      '</div>';
+    document.body.appendChild(composer);
 
     var triggerBtn = document.getElementById("comments-toggle");
     var directory = document.getElementById("directory");
@@ -564,12 +556,16 @@
         if (seg.end < target.nodeValue.length) target.splitText(seg.end);
         if (seg.start > 0) target = target.splitText(seg.start);
         var mark = document.createElement("mark");
-        mark.className = "ed-hl" + (thread.id === activeThreadId ? " is-active" : "");
-        mark.setAttribute("data-comment-id", thread.id);
-        mark.setAttribute("data-status", thread.status || "open");
-        if (COLORS.includes(thread.color)) mark.dataset.edColor = thread.color;
-        mark.tabIndex = 0;
-        mark.setAttribute("role", "button");
+        if (thread) {
+          mark.className = "ed-hl" + (thread.id === activeThreadId ? " is-active" : "");
+          mark.setAttribute("data-comment-id", thread.id);
+          mark.setAttribute("data-status", thread.status || "open");
+          if (COLORS.includes(thread.color)) mark.dataset.edColor = thread.color;
+          mark.tabIndex = 0;
+          mark.setAttribute("role", "button");
+        } else {
+          mark.className = "ed-hl-draft";
+        }
         target.parentNode.insertBefore(mark, target);
         mark.appendChild(target);
       }
@@ -591,13 +587,13 @@
     }
     function showPreview(mark, pointer) {
       var t = state.threads.find(function (item) { return item.id === mark.dataset.commentId; });
-      if (!t || !mark.isConnected || !selBar.hidden || !window.getSelection().isCollapsed) return;
+      if (!t || !mark.isConnected || pendingAnchor || !selBar.hidden || !window.getSelection().isCollapsed) return;
       var replies = t.replies || [];
       preview.firstChild.textContent = replies.length
         ? (t.status === "solved" ? "已解决" : "批注") + (replies.length > 1 ? " · " + (replies.length - 1) + " 条回复" : "")
         : (COLOR_NAMES[COLORS.indexOf(t.color)] || "") + "色高亮";
       preview.lastChild.textContent = replies.length
-        ? replies.map(function (r) { return r.text; }).join("\n") : t.anchor.quote;
+        ? replies.map(function (r) { return md.preview(r.text); }).join("\n") : t.anchor.quote;
       var rects = Array.from(mark.getClientRects());
       var rect = rects.find(function (r) {
         return pointer && pointer.clientY >= r.top && pointer.clientY <= r.bottom;
@@ -652,6 +648,10 @@
         t._resolved = !!match;
         if (match) wrapMatch(match, t);
       });
+      if (pendingAnchor) {
+        wrapDraftHighlight(pendingAnchor);
+        scheduleComposer();
+      }
     }
 
     // 4. Persist & render
@@ -947,6 +947,12 @@
         inverse = { action: "removeReply", replyId: edit.reply.id };
         thread.replies = (thread.replies || []).concat(edit.reply);
         if (thread.status === "highlight") thread.status = "open";
+      } else if (edit.action === "editReply") {
+        var original = thread.replies.find(function (r) { return r.id === edit.replyId; });
+        if (!original || original.text === edit.text) return;
+        inverse = { action: "editReply", replyId: edit.replyId, text: original.text };
+        edit.before = original.text;
+        original.text = edit.text;
       } else if (edit.action === "removeReply") {
         var reply = thread.replies.find(function (r) { return r.id === edit.replyId; });
         if (!reply) return;
@@ -965,6 +971,7 @@
       inverseStack.push(inverse);
       if (inverseStack.length > 100) inverseStack.shift();
       saveEdit(Object.assign({ at: at }, edit));
+      if (notebook) notebook.refreshThread(id);
       return thread;
     }
     function commitEdit(edit) {
@@ -978,7 +985,6 @@
       if (thread && !matchesFilter(thread)) activeFilter = "all";
       hideSelBar();
       renderDrawer();
-      if (pendingAnchor) wrapDraftHighlight(pendingAnchor);
     }
 
     function updateSyncStatus() {
@@ -986,6 +992,8 @@
       var highlights = state.threads.filter(function (t) { return t.color; }).length;
       countEl.textContent = highlights + " 高亮 · " + openCount + " 未解决";
       if (dotEl) dotEl.classList.toggle("is-dirty", isDirty);
+      var warning = notes.querySelector(".en-comment-warning");
+      if (warning) warning.hidden = !saveFailed;
       if (session) {
         saveBtn.hidden = !saveFailed;
         syncTextEl.textContent = saving ? "正在保存…" : saveFailed ? "改动未写入原文件" :
@@ -1017,61 +1025,70 @@
         listEl.innerHTML = '<div class="ed-empty">' + empty[activeFilter] + "</div>";
         return;
       }
-      listEl.innerHTML = visible.map(function (t) {
-        var isSolved = t.status === "solved";
-        var highlightOnly = t.status === "highlight";
-        var color = COLORS.indexOf(t.color);
-        var colorAttr = color < 0 ? "" : ' data-ed-color="' + t.color + '"';
-        var anchorClass = "ed-thread-anchor";
-        var anchorLabel = "";
-        if (!t.anchor || t.anchor.type === "page") {
-          anchorClass += " is-page";
-          anchorLabel = "全文评论";
-        } else if (t._resolved === false) {
-          anchorClass += " is-deleted";
-          anchorLabel = "原文已删除「" + escHtml(t.anchor.quote) + "」";
-        } else {
-          anchorLabel = "「" + escHtml(t.anchor.quote) + "」";
-        }
-        var repliesHtml = (t.replies || []).map(function (r) {
-          var isAgent = AGENT_AUTHORS.test(String(r.author || "").trim());
-          return (
-            '<div class="ed-reply' + (isAgent ? " is-agent" : "") + '">' +
-              '<div class="ed-reply-head">' +
-                '<span class="ed-reply-author">' + escHtml(r.author || "User") + (isAgent && !/^agent$/i.test(r.author) ? " · Agent" : "") + '</span>' +
-                '<span class="ed-reply-time">' + escHtml(fmtTime(r.at)) + '</span>' +
-              '</div>' +
-              '<div class="ed-reply-body">' + renderInlineMd(r.text) + '</div>' +
-            '</div>'
-          );
-        }).join("");
+      listEl.innerHTML = visible.map(function (t) { return threadHtml(t, false); }).join("");
+    }
 
+    function threadHtml(t, embed) {
+      var isSolved = t.status === "solved";
+      var highlightOnly = t.status === "highlight";
+      var color = COLORS.indexOf(t.color);
+      var colorAttr = color < 0 ? "" : ' data-ed-color="' + t.color + '"';
+      var anchorClass = "ed-thread-anchor";
+      var anchorLabel = "";
+      if (!t.anchor || t.anchor.type === "page") {
+        anchorClass += " is-page";
+        anchorLabel = "全文评论";
+      } else if (t._resolved === false) {
+        anchorClass += " is-deleted";
+        anchorLabel = "原文已删除「" + escHtml(t.anchor.quote) + "」";
+      } else {
+        anchorLabel = "「" + escHtml(t.anchor.quote) + "」";
+      }
+      var colors = t.anchor && t.anchor.type === "text" ? '<span class="ed-colors" role="group" aria-label="高亮颜色">' +
+        COLORS.map(function (value, i) {
+          return '<button type="button" data-ed-recolor="' + value + '" data-ed-color="' + value +
+            '" aria-pressed="' + (value === t.color) + '" aria-label="' + COLOR_NAMES[i] + '色高亮"></button>';
+        }).join("") + '</span>' : "";
+      var repliesHtml = (t.replies || []).map(function (r) {
+        var isAgent = AGENT_AUTHORS.test(String(r.author || "").trim());
         return (
-          '<article class="ed-thread' + (t.id === activeThreadId ? " is-active" : "") + '" data-thread-id="' + escHtml(t.id) + '" data-status="' + escHtml(t.status || "open") + '"' + colorAttr + '>' +
-            '<div class="ed-thread-top">' +
-              '<button type="button" class="' + anchorClass + '" data-ed-jump="' + escHtml(t.id) + '" title="定位到原文">' + anchorLabel + '</button>' +
-              '<div class="ed-thread-meta">' +
-                '<span class="ed-status-pill' + (isSolved ? " is-solved" : "") + '">' + (highlightOnly ? COLOR_NAMES[color] + "色高亮" : isSolved ? "✓ 已解决" : "未解决") + '</span>' +
-              '</div>' +
+          '<div class="ed-reply' + (isAgent ? " is-agent" : "") + '">' +
+            '<div class="ed-reply-head">' +
+              '<span class="ed-reply-author">' + escHtml(r.author || "User") + (isAgent && !/^agent$/i.test(r.author) ? " · Agent" : "") + '</span>' +
+              '<span class="ed-reply-time">' + escHtml(fmtTime(r.at)) + '</span>' +
+              '<button type="button" class="ed-edit-reply" data-ed-edit="' + escHtml(r.id) + '">编辑</button>' +
             '</div>' +
-            '<div class="ed-replies">' + repliesHtml + '</div>' +
-            '<div class="ed-reply-form" data-ed-reply-form="' + escHtml(t.id) + '" hidden>' +
-              '<textarea rows="2" placeholder="继续回复…（⌘↵ 发送）" data-ed-reply-input></textarea>' +
-              '<div class="ed-reply-form-foot">' +
-                '<button type="button" class="ed-btn is-ghost" data-ed-reply-cancel>取消</button>' +
-                '<button type="button" class="ed-btn is-primary" data-ed-reply-send>回复</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="ed-thread-actions">' +
-              '<div class="group">' +
-                '<button type="button" class="ed-btn is-ghost" data-ed-open-reply="' + escHtml(t.id) + '">' + (highlightOnly ? "添加批注" : "回复") + '</button>' +
-                (highlightOnly ? "" : '<button type="button" class="ed-btn is-ghost" data-ed-toggle-solve="' + escHtml(t.id) + '">' + (isSolved ? "重新打开" : "解决 ✓") + '</button>') +
-              '</div>' +
-              '<button type="button" class="ed-btn is-ghost is-danger" data-ed-delete="' + escHtml(t.id) + '">删除</button>' +
-            '</div>' +
-          '</article>'
+            '<div class="ed-reply-body">' + md.html(r.text) + '</div>' +
+          '</div>'
         );
       }).join("");
+
+      return (
+        '<article class="ed-thread' + (t.id === activeThreadId ? " is-active" : "") + '" data-thread-id="' + escHtml(t.id) + '" data-status="' + escHtml(t.status || "open") + '"' + colorAttr + '>' +
+          '<div class="ed-thread-top">' +
+            '<button type="button" class="' + anchorClass + '" data-ed-jump="' + escHtml(t.id) + '" title="定位到原文">' + anchorLabel + '</button>' +
+            '<div class="ed-thread-meta">' + colors +
+              '<span class="ed-status-pill' + (isSolved ? " is-solved" : "") + '">' + (highlightOnly ? COLOR_NAMES[color] + "色高亮" : isSolved ? "✓ 已解决" : "未解决") + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ed-replies">' + repliesHtml + '</div>' +
+          '<div class="ed-reply-form" data-ed-reply-form="' + escHtml(t.id) + '" hidden>' +
+            '<div class="ed-md-input" data-ed-reply-input></div>' +
+            '<div class="ed-reply-form-foot">' +
+              '<button type="button" class="ed-btn is-ghost" data-ed-reply-cancel>取消</button>' +
+              '<button type="button" class="ed-btn is-primary" data-ed-reply-send>回复</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ed-thread-actions">' +
+            '<div class="group">' +
+              '<button type="button" class="ed-btn is-ghost" data-ed-open-reply="' + escHtml(t.id) + '">' + (highlightOnly ? "添加批注" : "回复") + '</button>' +
+              (highlightOnly ? "" : '<button type="button" class="ed-btn is-ghost" data-ed-toggle-solve="' + escHtml(t.id) + '">' + (isSolved ? "重新打开" : "解决 ✓") + '</button>') +
+            '</div>' +
+            (embed ? '<button type="button" class="ed-btn is-ghost" data-ed-jump="' + escHtml(t.id) + '">定位原文</button>' :
+              '<button type="button" class="ed-btn is-ghost is-danger" data-ed-delete="' + escHtml(t.id) + '">删除</button>') +
+          '</div>' +
+        '</article>'
+      );
     }
 
     function setDock(panel, mark) {
@@ -1085,6 +1102,10 @@
       if (panel === notes && !notebook) {
         notebook = global.mountEditorialNotes({
           panel: notes, post: session ? post : null, filename: currentFileName(),
+          annotations: {
+            threads: function () { return state.threads; },
+            render: function (thread) { return threadHtml(thread, true); }
+          },
           close: function () { setDock(null); }
         });
       }
@@ -1095,7 +1116,7 @@
       document.body.classList.toggle("ed-dock-open", !!panel);
       layoutDock();
       if (point) restoreReading(point);
-      if (panel === notes) notebook.open();
+      if (panel === notes) { notebook.open(); updateSyncStatus(); }
       hideSelBar();
     }
     function openDrawer(focusThreadId, mark) {
@@ -1112,7 +1133,6 @@
       setDock(null);
       activeThreadId = null;
       drawer.querySelectorAll(".is-active").forEach(function (el) { el.classList.remove("is-active"); });
-      closeComposer();
     }
 
     function jumpToThread(id) {
@@ -1170,14 +1190,24 @@
       };
     }
 
+    function readingSpace() {
+      var header = document.querySelector(".pe-topbar");
+      return {
+        top: (header ? header.getBoundingClientRect().bottom : 0) + 6,
+        right: activePane && !bottom ? activePane.getBoundingClientRect().left : document.documentElement.clientWidth,
+        bottom: readingBottom() - 6
+      };
+    }
     function showSelBar(rect) {
       selBar.hidden = false;
       // Pin the right edge so the copy and comment buttons stay still.
       var width = selBar.offsetWidth;
       var expanded = width - selBar.querySelector(".ed-palette").offsetWidth + 104;
       var right = Math.max(10, Math.min(innerWidth - expanded - 10, innerWidth - rect.left - (rect.width + width) / 2));
-      var below = rect.top < selBar.offsetHeight + 48;
+      var space = readingSpace();
+      var below = rect.top - selBar.offsetHeight - 10 < space.top;
       var top = below ? rect.bottom + 10 : rect.top - selBar.offsetHeight - 10;
+      top = Math.max(space.top, Math.min(top, space.bottom - selBar.offsetHeight));
       selBar.classList.toggle("below", below);
       selBar.style.right = right + "px";
       selBar.style.top = top + "px";
@@ -1211,67 +1241,89 @@
       renderDrawer();
     }
 
-    function wrapDraftHighlight(anchorObj) {
-      if (!anchorObj || anchorObj.type !== "text") return;
-      var scope = (anchorObj.sectionId && document.getElementById(anchorObj.sectionId)) || main;
-      var match = locateRange(scope, anchorObj);
-      if (!match && scope !== main) match = locateRange(main, anchorObj);
-      if (!match) return;
-      var segments = [];
-      for (var i = 0; i < match.nodes.length; i++) {
-        var entry = match.nodes[i];
-        if (entry.end <= match.start || entry.start >= match.end) continue;
-        var s = Math.max(0, match.start - entry.start);
-        var e = Math.min(entry.node.nodeValue.length, match.end - entry.start);
-        if (e > s) segments.push({ node: entry.node, start: s, end: e });
-      }
-      for (var j = segments.length - 1; j >= 0; j--) {
-        var seg = segments[j];
-        var target = seg.node;
-        if (seg.end < target.nodeValue.length) target.splitText(seg.end);
-        if (seg.start > 0) target = target.splitText(seg.start);
-        var mark = document.createElement("mark");
-        mark.className = "ed-hl-draft";
-        target.parentNode.insertBefore(mark, target);
-        mark.appendChild(target);
-      }
+    function wrapDraftHighlight(anchor) {
+      var scope = document.getElementById(anchor.sectionId) || main;
+      var match = locateRange(scope, anchor);
+      if (!match && scope !== main) match = locateRange(main, anchor);
+      if (match) wrapMatch(match, null);
     }
 
-    function openComposer(anchorObj) {
-      pendingAnchor = anchorObj;
-      setDock(drawer);
-      renderDrawer();
-      wrapDraftHighlight(anchorObj);
-      composer.hidden = false;
-      if (anchorObj.type === "page") {
-        composerQuote.textContent = "全文评论（针对整篇文档）";
-      } else {
-        composerQuote.textContent = "「" + anchorObj.quote + "」";
-      }
-      composerInput.value = "";
+    // Track the marked passage after focus has moved out of the selection.
+    var composerFrame = 0, initialRect;
+    function positionComposer() {
+      if (composer.hidden) return;
+      var marks = main.querySelectorAll("mark.ed-hl-draft");
+      var first = marks.length ? marks[0].getBoundingClientRect() : initialRect;
+      var last = marks.length ? marks[marks.length - 1].getBoundingClientRect() : first;
+      var space = readingSpace();
+      var gap = 10;
+      composer.style.width = Math.min(352, space.right - 2 * gap) + "px";
+      composer.style.maxHeight = (space.bottom - space.top) + "px";
+      var height = composer.offsetHeight;
+      var above = first.top - space.top - gap;
+      var below = space.bottom - last.bottom - gap;
+      var flip = above < height && below > above;
+      var top = flip ? last.bottom + gap : first.top - height - gap;
+      var anchor = flip ? last : first;
+      var left = anchor.left + (anchor.width - composer.offsetWidth) / 2;
+      composer.style.left = Math.max(gap, Math.min(left, space.right - composer.offsetWidth - gap)) + "px";
+      composer.style.top = Math.max(space.top, Math.min(top, space.bottom - height)) + "px";
+    }
+    function scheduleComposer() {
+      if (composer.hidden || composerFrame) return;
+      composerFrame = requestAnimationFrame(function () {
+        composerFrame = 0;
+        positionComposer();
+      });
+    }
+    var composerResize = new ResizeObserver(scheduleComposer);
+    function openComposer(cap) {
+      if (!cap || pendingAnchor) return;
+      clearTimeout(selTimer);
+      hideSelBar();
+      hidePreview();
+      pendingAnchor = cap.anchor;
+      initialRect = cap.rect;
+      window.getSelection().removeAllRanges();
+      wrapDraftHighlight(pendingAnchor);
+      composerQuote.textContent = pendingAnchor.quote;
+      md.mount(composerInput, "", "写下你的批注或问题…");
       composerAuthor.value = defaultAuthor;
-      try { window.getSelection().removeAllRanges(); } catch (_) {}
-      setTimeout(function () { composerInput.focus(); }, 60);
+      composer.hidden = false;
+      positionComposer();
+      composerResize.observe(main);
+      composerResize.observe(composer);
+      window.addEventListener("scroll", scheduleComposer, true);
+      window.addEventListener("resize", scheduleComposer);
+      md.focus(composerInput);
     }
     function closeComposer() {
+      composerResize.disconnect();
+      window.removeEventListener("scroll", scheduleComposer, true);
+      window.removeEventListener("resize", scheduleComposer);
+      if (composer.contains(document.activeElement)) document.activeElement.blur();
       composer.hidden = true;
-      pendingAnchor = null;
+      md.dispose(composerInput);
+      pendingAnchor = initialRect = null;
+      window.getSelection().removeAllRanges();
+    }
+    function cancelComposer() {
+      closeComposer();
       applyHighlights();
     }
-
     function submitNewThread() {
-      var text = (composerInput.value || "").trim();
-      if (!text || !pendingAnchor) return;
+      var text = md.value(composerInput);
+      if (!text || !pendingAnchor) { md.focus(composerInput); return; }
       setAuthor(composerAuthor.value);
-      var ts = nowIso();
-      var reply = { id: uid("r"), author: defaultAuthor, at: ts, text: text };
+      var reply = { id: uid("r"), author: defaultAuthor, at: nowIso(), text: text };
       var thread = threadAt(pendingAnchor);
-      thread = thread && thread.status === "highlight"
-        ? commitEdit({ action: "reply", id: thread.id, reply: reply })
-        : commitEdit({ action: "create", id: uid("c"), anchor: pendingAnchor, reply: reply });
+      if (thread && thread.status === "highlight") {
+        commitEdit({ action: "reply", id: thread.id, reply: reply });
+      } else {
+        commitEdit({ action: "create", id: uid("c"), anchor: pendingAnchor, reply: reply });
+      }
       closeComposer();
-      try { window.getSelection().removeAllRanges(); } catch (_) {}
-      openDrawer(thread.id);
+      renderDrawer();
     }
 
     // 6. Clean HTML saveback & Copy-for-Agent
@@ -1286,7 +1338,7 @@
       clone.querySelectorAll("#directory, #preset-list, #settings-list").forEach(function (el) { el.hidden = true; });
       clone.querySelectorAll(".tools [aria-expanded]").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
       // Remove comment runtime overlays from clone
-      clone.querySelectorAll("#ed-library, .ed-sel-bar, .ed-composer-slot, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
+      clone.querySelectorAll("#ed-library, .ed-sel-bar, .ed-composer, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
       // Unwrap inline marks in clone so saved HTML text stays clean
       unwrapMarks(clone);
       // Restore clean Mermaid source so next load re-renders crisply
@@ -1431,7 +1483,7 @@
     function handleSelection() {
       clearTimeout(selTimer);
       selTimer = setTimeout(function () {
-        if (!drawer.hidden && !composer.hidden) return;
+        if (pendingAnchor) return;
         var cap = captureSelectionAnchor();
         if (cap) {
           selectedAnchor = cap.anchor;
@@ -1451,6 +1503,11 @@
     });
     document.addEventListener("keydown", function (e) {
       if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .diagram-lb.is-open")) return;
+      if (pendingAnchor && e.key === "Escape") {
+        e.preventDefault();
+        cancelComposer();
+        return;
+      }
       if (e.key === "Escape" && !preview.hidden) { hidePreview(); return; }
       if (notes.contains(e.target) && e.key !== "Escape") return;
       if (!isEditableTarget(e.target) && (e.metaKey || e.ctrlKey) && !e.altKey &&
@@ -1464,7 +1521,6 @@
       if (e.key === "Escape") {
         if (cancelDelete()) { e.preventDefault(); return; }
         if (!selBar.hidden) hideSelBar();
-        else if (!drawer.hidden && !composer.hidden) closeComposer();
         else if (directory && !directory.hidden) setDock(null);
         else if (!drawer.hidden) closeDrawer();
         else if (!notes.hidden) setDock(null);
@@ -1473,7 +1529,7 @@
       if ((e.metaKey || e.ctrlKey) && e.altKey && (e.key === "m" || e.key === "M")) {
         e.preventDefault();
         var capM = captureSelectionAnchor();
-        if (capM) openComposer(capM.anchor);
+        if (capM) openComposer(capM);
         else setDock(notes);
         return;
       }
@@ -1485,12 +1541,12 @@
         highlightSelection(COLORS[Number(k) - 1]);
         return;
       }
-      if (selBar.hidden) return;
       if (k === "n") {
-        e.preventDefault();
         var capN = captureSelectionAnchor();
-        if (capN) openComposer(capN.anchor);
-      } else if (k === "c") {
+        if (!capN) return;
+        e.preventDefault();
+        openComposer(capN);
+      } else if (!selBar.hidden && k === "c") {
         e.preventDefault();
         copyCurrentSelection();
       }
@@ -1504,19 +1560,20 @@
       e.preventDefault();
       copyCurrentSelection();
     });
-    selBar.querySelector("[data-ed-start-comment]").addEventListener("mousedown", function (e) {
-      e.preventDefault();
-      var cap = captureSelectionAnchor();
-      if (cap) openComposer(cap.anchor);
+    selBar.querySelector("[data-ed-start-comment]").addEventListener("click", function () {
+      openComposer(captureSelectionAnchor() || selectedAnchor && {
+        anchor: selectedAnchor, rect: selBar.getBoundingClientRect()
+      });
     });
-    composer.querySelector("[data-ed-cancel]").addEventListener("click", closeComposer);
+    composer.querySelector("[data-ed-cancel]").addEventListener("click", cancelComposer);
     composer.querySelector("[data-ed-submit]").addEventListener("click", submitNewThread);
-    composerInput.addEventListener("keydown", function (e) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    composer.addEventListener("keydown", function (e) {
+      if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation();
         submitNewThread();
       }
-    });
+    }, true);
 
     if (indexBtn && directory) {
       indexBtn.addEventListener("click", function () { setDock(directory.hidden ? directory : null); });
@@ -1559,41 +1616,60 @@
       if (id) openDrawer(id, mark);
     });
 
-    // Delegate actions inside drawer list
-    listEl.addEventListener("click", function (e) {
+    // Both the drawer and every note embed edit the same thread by ID.
+    function handleThreadAction(e) {
+      var card = e.target.closest(".ed-thread");
+      if (!card) return;
       var jumpBtn = e.target.closest("[data-ed-jump]");
       if (jumpBtn) { jumpToThread(jumpBtn.getAttribute("data-ed-jump")); return; }
 
-      var openReplyBtn = e.target.closest("[data-ed-open-reply]");
-      if (openReplyBtn) {
-        var tid = openReplyBtn.getAttribute("data-ed-open-reply");
-        var form = listEl.querySelector('[data-ed-reply-form="' + tid + '"]');
-        if (form) {
-          form.hidden = !form.hidden;
-          if (!form.hidden) form.querySelector("[data-ed-reply-input]").focus();
+      var open = e.target.closest("[data-ed-open-reply], [data-ed-edit]");
+      var form = card.querySelector("[data-ed-reply-form]");
+      var input = form.querySelector("[data-ed-reply-input]");
+      var id = card.dataset.threadId;
+      var thread = state.threads.find(function (t) { return t.id === id; });
+      if (!thread) return;
+      var colorBtn = e.target.closest("[data-ed-recolor]");
+      if (colorBtn) {
+        var color = colorBtn.dataset.edRecolor;
+        if (color !== thread.color) {
+          commitEdit({ action: "highlight", id: id, color: color, anchor: thread.anchor });
+          renderDrawer();
         }
         return;
       }
-
-      var cancelReply = e.target.closest("[data-ed-reply-cancel]");
-      if (cancelReply) {
-        var f = cancelReply.closest("[data-ed-reply-form]");
-        if (f) f.hidden = true;
+      if (open) {
+        var editing = open.dataset.edEdit || "";
+        var reply = thread.replies.find(function (r) { return r.id === editing; });
+        if (editing && !reply) return;
+        form.hidden = false;
+        if (form.dataset.editing !== editing) {
+          md.mount(input, reply ? reply.text : "", editing ? "编辑批注…" : "写下批注或回复…");
+          form.dataset.editing = editing;
+        }
+        form.querySelector("[data-ed-reply-send]").textContent = editing ? "保存" : "发送";
+        md.focus(input);
+        input.scrollIntoView({ block: "nearest", behavior: "instant" });
         return;
       }
-
-      var sendReply = e.target.closest("[data-ed-reply-send]");
-      if (sendReply) {
-        var rf = sendReply.closest("[data-ed-reply-form]");
-        var id = rf && rf.getAttribute("data-ed-reply-form");
-        var input = rf && rf.querySelector("[data-ed-reply-input]");
-        var text = input ? input.value.trim() : "";
-        if (!id || !text) return;
-        var t = state.threads.find(function (x) { return x.id === id; });
-        if (!t) return;
-        setAuthor(drawerAuthor.value);
-        commitEdit({ action: "reply", id: id,
-          reply: { id: uid("r"), author: defaultAuthor, at: nowIso(), text: text } });
+      if (e.target.closest("[data-ed-reply-cancel]")) {
+        form.hidden = true;
+        md.dispose(input);
+        delete form.dataset.editing;
+        return;
+      }
+      if (e.target.closest("[data-ed-reply-send]")) {
+        var text = md.value(input);
+        if (!text) { md.focus(input); return; }
+        form.hidden = true;
+        md.dispose(input);
+        if (form.dataset.editing) {
+          commitEdit({ action: "editReply", id: id, replyId: form.dataset.editing, text: text });
+        } else {
+          setAuthor(drawerAuthor.value);
+          commitEdit({ action: "reply", id: id,
+            reply: { id: uid("r"), author: defaultAuthor, at: nowIso(), text: text } });
+        }
         activeThreadId = id;
         renderDrawer();
         return;
@@ -1621,14 +1697,23 @@
         commitEdit({ action: "delete", id: delBtn.dataset.edDelete });
         renderDrawer();
       }
-    });
+    }
 
-    listEl.addEventListener("keydown", function (e) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && e.target.matches("[data-ed-reply-input]")) {
-        e.preventDefault();
-        var btn = e.target.closest("[data-ed-reply-form]").querySelector("[data-ed-reply-send]");
-        if (btn) btn.click();
-      }
+    [listEl, notes].forEach(function (container) {
+      container.addEventListener("click", handleThreadAction);
+      container.addEventListener("keydown", function (e) {
+        if (!e.target.closest("[data-ed-reply-input]") || e.isComposing) return;
+        var form = e.target.closest("[data-ed-reply-form]");
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          form.querySelector("[data-ed-reply-send]").click();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          form.querySelector("[data-ed-reply-cancel]").click();
+        }
+      }, true);
     });
 
     // Initial render

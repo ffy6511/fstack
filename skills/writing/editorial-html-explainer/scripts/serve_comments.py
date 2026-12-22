@@ -69,6 +69,13 @@ def apply_edit(data, edit):
         deleted.append(tid)
         if thread:
             threads.remove(thread)
+    elif action == "editReply" and thread:
+        reply_id = string(edit, "replyId")
+        text = string(edit, "text")
+        reply = next((r for r in thread["replies"] if r["id"] == reply_id), None)
+        if not reply or not text.strip() or reply["text"] not in (string(edit, "before"), text):
+            raise ValueError("Reply changed during editing")
+        reply["text"] = text
     elif action == "removeReply" and thread:
         reply_id = string(edit, "replyId")
         remaining = [reply for reply in thread["replies"] if reply["id"] != reply_id]

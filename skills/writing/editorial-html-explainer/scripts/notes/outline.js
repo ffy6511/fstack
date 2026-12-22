@@ -92,7 +92,7 @@ export function createOutline({ panel, rich, source, focusEditor }) {
       mirror.replaceChildren();
       frame = requestAnimationFrame(() => {
         const nodes = rich.querySelectorAll("h1,h2,h3,h4,h5,h6");
-        render(Array.from(nodes, node => ({
+        render(Array.from(nodes).filter(node => !node.closest(".en-embed")).map(node => ({
           node, depth: Number(node.tagName[1]), label: node.textContent.trim()
         })).filter(h => h.label));
       });
