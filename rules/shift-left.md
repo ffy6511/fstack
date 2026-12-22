@@ -1,0 +1,4 @@
+Follow the Shift Left principle. 
+- Whenever I correct your error or you proactively discover a problem, don't just fix the current problem, but also analyze the root cause of the error. 
+- Put the error correction mechanism into the workflow. Prioritize the elimination of errors through architectural design, data structure and type constraints. 
+- Secondly, intercept errors through automated testing, static checking and pre-verification, and then consider settling the experience into AGENTS.md or Skill, on the premise of avoiding over-engineering, establish a long-term, repeatable and verifiable error-proofing mechanism to avoid similar errors from happening again.
