@@ -81,7 +81,7 @@
 @media (max-width: 391px) { .mast .brand { font-size: 0; gap: 0; } }
 @media (max-width: 320px) { .mast .tools .icon, #library-toggle { width: 31px; } }
 
-/* Contents, annotations and notes share a resizable dock. */
+/* Annotations and notes share a resizable dock. */
 :root { --ed-drawer-w: min(380px, 44vw); }
 body.ed-dock-open .pe-reading { margin-right: var(--ed-drawer-w); }
 .ed-divider {
@@ -126,7 +126,6 @@ body.ed-dock-open .pe-reading { margin-right: var(--ed-drawer-w); }
 }
 .ed-drawer[hidden] { display: none; }
 .ed-drawer > * { flex-shrink: 0; }
-.ed-drawer nav { flex-shrink: 1; }
 .ed-drawer article + article { margin-top: 0; }
 /* Inline highlighted anchors inside <main> */
 :is(mark,span).ed-hl {
@@ -847,11 +846,10 @@ body.ed-dock-bottom .pe-reading { margin-right: 0; padding-bottom: var(--ed-draw
 .ed-dock-bottom .ed-divider::before { left: 0; bottom: auto; width: 100%; height: 2px; }
 .ed-dock-bottom .ed-divider::after { left: calc(50% - 18px); width: 36px; height: 4px; }
 .ed-dock-bottom.ed-resizing, .ed-dock-bottom.ed-resizing * { cursor: row-resize !important; }
-.ed-dock-bottom .ed-drawer-head, .ed-dock-bottom .railhead {
+.ed-dock-bottom .ed-drawer-head {
   position: sticky; top: 0; z-index: 3; background: var(--paper);
   padding-block: 6px; min-height: 46px;
 }
-.ed-dock-bottom .railhead { margin-bottom: 6px; }
 .ed-dock-bottom .ed-drawer-bar { padding-block: 6px; }
 .ed-dock-bottom .ed-drawer-foot { padding-block: 7px; }
 .ed-dock-bottom .en-extra { max-height: max(64px, calc(var(--ed-drawer-h) - 51px)); }

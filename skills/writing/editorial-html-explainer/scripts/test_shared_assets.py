@@ -23,6 +23,17 @@ class SharedAssetsTest(unittest.TestCase):
             if not server.STORE_TYPE.search(script[1]):
                 self.assertFalse(script[2].strip(), "Move reader scripts to the shared assets")
 
+    def test_shared_reader_owns_public_controls(self):
+        reader = (server.ASSETS / "editorial.js").read_bytes()
+        self.assertNotIn(b"editorial-nav", self.scaffold)
+        self.assertNotIn(b"<nav", self.scaffold)
+        self.assertIn(b'<div class="pe-reading" data-title="{{SHORT_TITLE}}">', self.scaffold)
+        self.assertNotIn(b"{{SECTION_COUNT}}", self.scaffold)
+        for marker in (b'class="pe-topbar"', b'id="settings-list"', b'id="directory"',
+                       b'id="lightbox"', b'id="tooltip"', b'class="pe-symbols"', b'id="left-toc-toggle"'):
+            self.assertNotIn(marker, self.scaffold)
+            self.assertEqual(reader.count(marker), 1)
+
     def test_links_preserve_article_and_comments(self):
         custom = b"<script>demo()</script>"
         html = self.scaffold.replace(b"<!-- Place article-specific scripts", custom + b"<!-- Place article-specific scripts")

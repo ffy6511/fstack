@@ -5,17 +5,17 @@ const DRAFT = /\[\[([#@][^\[\]\n]*)?$/;
 const compact = text => text.replace(/\s+/g, " ").trim();
 
 function sectionIndex() {
-  const nav = new Map();
-  for (const a of document.querySelectorAll('#directory nav a[href^="#"]')) {
-    const label = a.cloneNode(true);
+  const titles = new Map();
+  return Array.from(document.querySelectorAll('#directory nav a[href^="#"]'), link => {
+    const id = link.getAttribute("href").slice(1);
+    const target = document.getElementById(id);
+    const label = link.cloneNode(true);
     label.querySelector("em")?.remove();
-    nav.set(a.hash.slice(1), compact(label.textContent));
-  }
-  return Array.from(document.querySelectorAll("main section[id], main article[id]"), target => {
-    const heading = compact(target.querySelector("h1,h2,h3,h4")?.textContent || "");
-    const title = nav.get(target.id) || heading || target.id;
-    const sub = target.matches("article") ? nav.get(target.closest("section")?.id) : "";
-    return { id: target.id, title, heading, sub, target };
+    const title = compact(label.textContent);
+    titles.set(id, title);
+    const heading = compact(target.querySelector("h1,h2,h3,h4")?.textContent || title);
+    const sub = titles.get(target.parentElement.closest("section")?.id) || "";
+    return { id, title, heading, sub, target };
   });
 }
 

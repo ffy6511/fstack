@@ -7,14 +7,14 @@ Adopted from Agentero's `paper-html-explainer` design system + Agentero's `tweak
 - **Open paper, hairline hierarchy**: Content rests directly on `--paper` separated by `1px` hairlines (`--hair` inside sections, `1px solid var(--ink)` between top-level `<section>` blocks). Avoid boxed-card clutter, drop-shadow walls, and gradients.
 - **Typographic contrast**:
   - `--serif`: `"Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif CJK SC", serif` — heavy display `<h1>` / `<h2>`, italic section indices (`h2 i`), `.pe-tldr p`, `.pe-kpi-grid strong`.
-  - `--sans`: `-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif` — clean body prose (`16px/1.85`, section lede `17px/1.95`).
+  - `--sans` is the body typeface. Use `--ed-prose-size` (default 17px) for prose and figure titles and `--ed-caption-size` (default 14px) for prefixes, secondary descriptions, captions, legends, column headings and sources. Keep Chinese descriptions in the same sans-serif family even inside `.label > code`. Allow wrapping at both sizes.
   - `--math`: `"Times New Roman", "Songti SC", serif` — offline book-style math and notation symbols.
-  - `--mono`: `"Maple Mono CN", "Maple Mono", "Maple Mono NF", "SFMono-Regular", Menlo, Consolas, monospace` — code blocks, indices, badges, tabular metrics.
+  - `--mono`: `"Maple Mono CN", "Maple Mono", "Maple Mono NF", "SFMono-Regular", Menlo, Consolas, monospace` — code blocks, numeric indices and tabular metrics. Use the body font for descriptive badges and labels with Chinese units.
 - **OKLCH contrast-clamped accent**: Every theme derives `--brand-color`, `--emphasis`, and `--wash` from `--primary` (`min(l, .53)` in light mode, `max(l, .76)` in dark mode), ensuring accent links, italic numerals, and callouts stay legible across all 6 preset × mode combinations.
 
 ## Three Switchable Theme Presets (`data-preset` × `data-theme`)
 
-Users open the palette icon `#preset-toggle` and choose a preset from `#preset-list` (`[data-preset-btn]`) and light/dark via `#settings-toggle` in the sticky topbar. Use the scaffold’s `editorialPreferences` for explicit choices (`ed-preset-v1`, `ed-theme-v1`) and dock settings. Local previews share these values across ports via cookies scoped to `/editorial/`. Use guarded `localStorage` for existing choices and standalone pages. Refresh on tab return. Follow system appearance until the reader chooses a mode. Keep `agentero:theme` overrides local to the embedded view.
+Users open the palette icon `#preset-toggle` and choose a preset from `#preset-list` (`[data-preset-btn]`) and light/dark via `#settings-toggle` in the sticky topbar. Use the scaffold’s `editorialPreferences` for explicit choices (`ed-preset-v1`, `ed-theme-v1`) and dock settings, including left directory visibility (`ed-directory-v1`). Local previews share these values across ports via cookies scoped to `/editorial/`. Use guarded `localStorage` for existing choices and standalone pages. Refresh on tab return. Follow system appearance until the reader chooses a mode. Keep `agentero:theme` overrides local to the embedded view.
 
 | Preset | Mode | `--paper` | `--ink` | `--brand` / `--primary` | Feel |
 | --- | --- | --- | --- | --- | --- |
@@ -33,12 +33,14 @@ Shared restrained semantic tones (for callouts, equation terms, comment states, 
 
 ## Page Layout & Responsive Shell
 
+Set `data-title` on `.pe-reading`. The shared reader derives the directory from each section’s `h2` or opening `h1`, then its articles and direct `h3` headings in document order. Use a stable ID on each target. Keep a heading inside an article to make one entry for that article. Headings inside cards stay out of the directory.
+
 ```
 header.pe-topbar (sticky, 62px)
   brand | product title | article search | theme palette | contents | annotations | full notes | settings
   #progress (2px reading bar)
 
-aside#directory.rail.pe-toc.ed-drawer (one nav, hidden initially)
+aside#directory.rail.pe-toc (left, initially hidden until the reader sets a preference)
 div.pe-reading
   div.layout.pe-layout > main.pe-main (up to 880px, container-type: inline-size)
   footer.line
@@ -47,8 +49,8 @@ aside#notes.ed-drawer (editor loads on first open)
 ```
 
 - Keep the five reading controls visible at every width. On review URLs, prepend the **搜索文章** button to the tools. Collapse it to a magnifier on narrow screens. Show the title and path of each match, mark the current article and keep the list scrollable. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
-- Contents, annotations and full notes share one dock on the right or across the bottom. Only one pane opens at a time. Reserve the right width or bottom height on `.pe-reading` and account for the bottom pane in scroll padding. Keep `#directory` as an aside. Only zoom previews use modal dialogs.
-- Keep a single settings list in the topbar. It includes **侧栏布局** (右侧 or 底部), **明暗主题** (浅色 or 深色) and **导出独立 HTML**. Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
+- Both the topbar and the left edge toggle `#directory`. Center the article in the space left by the editing dock. Keep the full section number on the first title baseline at every width. Wrap subsequent lines under the title text. Fit the outline in the existing left margin first. Shift the text only by the missing space and reduce its width only when needed. Keep the reading line in view. On narrow screens the left directory overlays the text and closes after navigation.
+- Keep a single settings list in the topbar. It includes **侧栏布局** (右侧 or 底部), **明暗主题** (浅色 or 深色), **正文字号**, **辅助说明字号** and **导出独立 HTML**. Change either size in 1px steps or click its value to reset that row. Both sizes follow the reader across articles and stay out of saved copies. Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
 - Preserve the reading position when the dock moves or changes size. Keep the active line above the bottom divider. Anchor the selection or clicked mark first, then a character or figure near the upper third of the reading area. Respect page boundaries and explicit navigation.
 - Inline links inherit the surrounding font size, including inside `.margin` and `.meta`. Show the theme accent at rest. Underline body links, section jumps and footer links only on hover or keyboard focus. For cards, apply this treatment to the title and preserve contrast on filled backgrounds.
 - Container queries adapt the article and sidebar as the available width changes. The directory tracks the current section and article and expands the active section’s `.sub` links.

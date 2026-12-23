@@ -5,6 +5,159 @@
   const mediaDark = matchMedia("(prefers-color-scheme: dark)");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
+  // Only structural headings belong in the outline. Ignore titles inside cards.
+  function outlineTitle(target) {
+    const heading = target.matches("h3") ? target :
+      $(":scope > h1, :scope > h2, :scope > .pe-hero h1", target) ||
+      (target.matches("article") && $(":scope > h3, :scope > h4", target));
+    const label = heading || $(":scope > .label > span:first-child, :scope.pe-tldr > b, :scope > .pe-stepper .head > span", target);
+    if (!label) return target.getAttribute("aria-label")?.trim() || "";
+    const copy = label.cloneNode(true);
+    $$("[aria-hidden=true], [hidden], .fig", copy).forEach(el => el.remove());
+    const prefix = copy.firstElementChild;
+    if (prefix?.matches("i, em") && (!heading || /^\d+$/.test(prefix.textContent.trim()))) prefix.remove();
+    if (copy.matches(".track-title")) $("span", copy)?.append(" · ");
+    return copy.textContent.replace(/\s+/g, " ").trim();
+  }
+
+  function directoryLink(target, title, fallbackId, number) {
+    if (!target.id) {
+      let id = fallbackId;
+      for (let n = 2; document.getElementById(id); n++) id = fallbackId + "-" + n;
+      target.id = id;
+    }
+    const link = document.createElement("a");
+    link.setAttribute("href", "#" + target.id);
+    if (number) {
+      const index = document.createElement("em");
+      index.textContent = String(number).padStart(2, "0");
+      link.append(index);
+    }
+    link.append(title);
+    return link;
+  }
+
+  function buildDirectory(nav) {
+    return $$("main > section").map((section, i) => {
+      const group = document.createElement("div");
+      const title = outlineTitle(section) || "第 " + (i + 1) + " 节";
+      const link = directoryLink(section, title, "section-" + (i + 1), i + 1);
+      group.append(link);
+      const sub = document.createElement("div");
+      sub.className = "sub";
+      const children = [];
+      for (const target of $$(":scope > article, :scope > h3", section)) {
+        const caption = outlineTitle(target);
+        if (!caption) continue;
+        const child = directoryLink(target, caption, section.id + "-sub-" + (children.length + 1));
+        sub.append(child);
+        children.push({ target, link: child });
+      }
+      if (children.length) group.append(sub);
+      nav.append(group);
+      return { target: section, group, link, children };
+    });
+  }
+
+  function mountReader() {
+    const source = $(".pe-reading");
+    source.insertAdjacentHTML("beforebegin", `
+      <svg class="pe-symbols" data-editorial-ui width="0" height="0" aria-hidden="true">
+        <defs>
+          <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+          <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+          <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+          <symbol id="zoom" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
+        </defs>
+      </svg>
+
+      <header class="pe-topbar" data-editorial-ui>
+        <div class="mast">
+          <a href="#sec-overview" class="brand">
+            <svg viewBox="0 0 32 30" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+              <path d="M1 26 10 4M6 26 14 4M11 26 18 4M16 26 22 4 31 26M21 26l3-11 3 11"/>
+            </svg>Editorial
+          </a>
+          <span class="product"></span>
+          <div class="tools">
+            <div class="preset-group">
+              <button type="button" class="icon" id="preset-toggle" title="配色预设" aria-label="配色预设" aria-expanded="false" aria-controls="preset-list">
+                <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c2.1 0 2.6-1.8 1.5-3.1-1.3-1.6-.3-3.9 1.8-3.9H18c2 0 3-1.3 3-3 0-4.4-4-8-9-8Z"/><g fill="currentColor" stroke="none"><circle cx="7" cy="12" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="13.5" cy="7" r="1.2"/><circle cx="17" cy="10" r="1.2"/></g></svg>
+              </button>
+              <div id="preset-list" role="group" aria-label="主题预设" hidden>
+                <button type="button" data-preset-btn="minimal" aria-pressed="true" title="Minimal 极简蓝">
+                  <span class="preset-dot"></span><span class="p-lbl">Minimal</span>
+                </button>
+                <button type="button" data-preset-btn="claude" aria-pressed="false" title="Claude 暖陶土">
+                  <span class="preset-dot"></span><span class="p-lbl">Claude</span>
+                </button>
+                <button type="button" data-preset-btn="nature" aria-pressed="false" title="Nature 森林绿">
+                  <span class="preset-dot"></span><span class="p-lbl">Nature</span>
+                </button>
+              </div>
+            </div>
+            <button type="button" class="icon" id="index-open" aria-controls="directory" aria-expanded="false" aria-label="目录" title="目录">
+              <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></svg>
+            </button>
+            <button type="button" class="icon" id="comments-toggle" aria-controls="annotations" aria-expanded="false" aria-label="高亮与批注" title="高亮与批注">
+              <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 3 6 6-10 10-6-6L15 3Zm-8 12-4 4 1 1h4l2-2M14 21h7"/></svg>
+            </button>
+            <button type="button" class="icon" id="notes-toggle" aria-controls="notes" aria-expanded="false" aria-label="全文笔记" title="全文笔记">
+              <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="3" width="16" height="18" rx="2"/><path d="M3 7h4M3 12h4M3 17h4M10 8h7M10 12h7M10 16h4"/></svg>
+            </button>
+            <div class="settings-group">
+              <button type="button" class="icon" id="settings-toggle" title="设置" aria-label="设置" aria-expanded="false" aria-controls="settings-list">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.39 8.94 19.73 9.93 22.19 10.20 22.19 13.80 19.73 14.07 19.39 15.06 18.93 16.00 20.48 17.94 17.94 20.48 16.00 18.93 15.06 19.39 14.07 19.73 13.80 22.19 10.20 22.19 9.93 19.73 8.94 19.39 8.00 18.93 6.06 20.48 3.52 17.94 5.07 16.00 4.61 15.06 4.27 14.07 1.81 13.80 1.81 10.20 4.27 9.93 4.61 8.94 5.07 8.00 3.52 6.06 6.06 3.52 8.00 5.07 8.94 4.61 9.93 4.27 10.20 1.81 13.80 1.81 14.07 4.27 15.06 4.61 16.00 5.07 17.94 3.52 20.48 6.06 18.93 8.00Z"/><circle cx="12" cy="12" r="3.3"/></svg>
+              </button>
+              <div id="settings-list" role="group" aria-label="阅读设置" hidden>
+                <div class="setting-row" role="group" aria-label="侧栏布局">
+                  <span>侧栏布局</span>
+                  <div class="setting-choices">
+                    <button type="button" data-dock-position="right" aria-pressed="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>右侧</button>
+                    <button type="button" data-dock-position="bottom" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/></svg>底部</button>
+                  </div>
+                </div>
+                <div class="setting-row" role="group" aria-label="明暗主题">
+                  <span>明暗主题</span>
+                  <div class="setting-choices">
+                    <button type="button" data-theme-mode="light" aria-pressed="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>浅色</button>
+                    <button type="button" data-theme-mode="dark" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>深色</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="progress" class="pe-progress-bar"></div>
+      </header>
+
+      <button type="button" class="icon" id="left-toc-toggle" data-editorial-ui aria-controls="directory" aria-expanded="false" aria-label="展开左侧目录" title="展开左侧目录">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path class="arrow" d="m14 9 3 3-3 3"/></svg>
+      </button>
+      <aside class="rail pe-toc" data-editorial-ui id="directory" aria-label="目录" hidden>
+        <div class="railhead">目录<span></span></div>
+        <nav aria-label="目录"></nav>
+      </aside>
+
+      <dialog id="lightbox" data-editorial-ui class="pe-lightbox" aria-label="图版放大预览">
+        <div class="head">
+          <span id="lightbox-title">图版放大预览</span>
+          <button type="button" class="icon dismiss" aria-label="关闭"><svg class="ico"><use href="#close"/></svg></button>
+        </div>
+        <div class="zoom-area"></div>
+        <div class="notes"></div>
+      </dialog>
+
+      <div id="tooltip" data-editorial-ui role="tooltip" hidden></div>
+    `);
+    $(".pe-topbar .product").textContent = source.dataset.title || document.title;
+  }
+  mountReader();
+  const nav = $("#directory nav");
+  const sections = buildDirectory(nav);
+  $("#directory .railhead span").textContent = sections.length + " 节";
+  if (sections.length) $(".pe-topbar .brand").hash = sections[0].target.id;
+
   // Each review server uses a new port. Only display choices cross that boundary.
   const localPreview = location.protocol === "http:" && location.hostname === "127.0.0.1" &&
     /^\/editorial\/[a-f0-9]{48}\//.test(location.pathname);
@@ -13,6 +166,7 @@
   const choices = new Map([
     ["ed-preset-v1", value => PRESETS.has(value)],
     ["ed-theme-v1", value => value === "light" || value === "dark"],
+    ["ed-directory-v1", value => value === "open" || value === "closed"],
     ["ed-dock-position-v1", value => value === "right" || value === "bottom"],
     ["ed-dock-ratio-v1", ratio],
     ["ed-dock-height-v1", ratio]
@@ -55,6 +209,52 @@
       });
     }
   };
+
+  // Shared reading sizes. Keep the article defaults in the stylesheet.
+  function mountSizeControl(role, label, min, max, initial) {
+    const key = "ed-" + role + "-size-v1";
+    const property = "--ed-" + role + "-size";
+    choices.set(key, value => /^\d+$/.test(value) && +value >= min && +value <= max);
+    const row = document.createElement("div");
+    row.className = "setting-row";
+    row.dataset.fontSize = role;
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", label);
+    row.innerHTML = `<span>${label}</span>
+      <div class="setting-choices size-controls">
+        <button type="button" aria-label="减小${label}">−</button>
+        <button type="button" class="size-value" title="点击恢复默认值 ${initial} px" aria-label="恢复默认${label}" aria-live="polite"></button>
+        <button type="button" aria-label="增大${label}">+</button>
+      </div>`;
+    $("#settings-list").append(row);
+    const [decrease, value, increase] = $$("button", row);
+    let current;
+    function apply(size) {
+      if (size === current) return;
+      const restore = window.EditorialComments?.pinReadingPosition();
+      current = size;
+      if (size === initial) root.style.removeProperty(property);
+      else root.style.setProperty(property, size + "px");
+      value.textContent = size + " px";
+      value.setAttribute("aria-label", label + " " + size + " 像素，点击恢复默认值 " + initial + " 像素");
+      decrease.disabled = size <= min;
+      increase.disabled = size >= max;
+      restore?.();
+    }
+    function set(size) {
+      prefs.set(key, String(size));
+      apply(size);
+    }
+    decrease.addEventListener("click", () => set(current - 1));
+    increase.addEventListener("click", () => set(current + 1));
+    value.addEventListener("click", () => set(initial));
+    const refresh = () => apply(Number(prefs.get(key)) || initial);
+    refresh();
+    prefs.onRefresh(refresh);
+    window.addEventListener("storage", e => { if (e.key === key) refresh(); });
+  }
+  mountSizeControl("prose", "正文字号", 14, 24, parseFloat(getComputedStyle($("main")).fontSize));
+  mountSizeControl("caption", "辅助说明字号", 12, 20, parseFloat(getComputedStyle(root).getPropertyValue("--ed-caption-size")));
 
   // 1. Highlight.js (ordinary code blocks only; never touch pre.mermaid or .text-diff)
   function highlightCode() {
@@ -173,8 +373,7 @@
     window.parent.postMessage({ type: "agentero:theme-request" }, "*");
   }
 
-  // 3. Only figure previews use a modal. The TOC shares the annotation dock.
-  const nav = $("#directory nav");
+  // 3. Figure previews
   $$("dialog").forEach((d) => {
     const closeBtn = $(".dismiss", d);
     if (closeBtn) closeBtn.addEventListener("click", () => d.close());
@@ -188,33 +387,35 @@
 
   // 4. Reading progress bar & scroll-spy TOC
   const progress = $("#progress");
-  const sections = $$("main > section[id]");
   let activeSec = null, activeArt = null;
-  function track() {
-    if (progress) {
-      const maxScroll = Math.max(1, root.scrollHeight - innerHeight);
-      progress.style.transform = "scaleX(" + Math.min(1, Math.max(0, scrollY / maxScroll)) + ")";
+  function revealEntry() {
+    const item = (activeArt || activeSec)?.link;
+    if (!item || !nav.clientHeight) return;
+    const box = nav.getBoundingClientRect(), row = item.getBoundingClientRect();
+    if (row.top < box.top || row.bottom > box.bottom) {
+      nav.scrollTop += row.top - box.top - (box.height - row.height) / 2;
     }
+  }
+  new ResizeObserver(revealEntry).observe(nav);
+  function track() {
+    const maxScroll = Math.max(1, root.scrollHeight - innerHeight);
+    progress.style.transform = "scaleX(" + Math.min(1, Math.max(0, scrollY / maxScroll)) + ")";
     if (!sections.length) return;
     const marker = Math.min(190, innerHeight * 0.3);
-    const atEnd = scrollY + innerHeight >= root.scrollHeight - 3;
-    const s = atEnd ? sections[sections.length - 1]
-      : sections.filter((el) => el.getBoundingClientRect().top < marker).pop() || sections[0];
-    const secArts = $$("article[id]", s);
-    const a = atEnd ? secArts[secArts.length - 1] || null
-      : secArts.filter((el) => el.getBoundingClientRect().top < marker).pop() || null;
-    if (activeSec === s && activeArt === a) return;
-    activeSec = s;
-    activeArt = a;
-    $$("#directory nav a").forEach((link) => {
-      const hash = link.hash.slice(1);
-      const on = hash === s.id || (a && hash === a.id);
-      if (on) link.setAttribute("aria-current", "location");
-      else link.removeAttribute("aria-current");
-      if (nav && link.parentElement && link.parentElement.parentElement === nav) {
-        link.parentElement.classList.toggle("current", on);
-      }
-    });
+    const atEnd = scrollY >= maxScroll - 3 && maxScroll > 1;
+    const inView = entry => atEnd || entry.target.getBoundingClientRect().top < marker;
+    const section = sections.findLast(inView) || sections[0];
+    const child = section.children.findLast(inView);
+    if (activeSec === section && activeArt === child) return;
+    activeSec?.group.classList.remove("current");
+    activeSec?.link.removeAttribute("aria-current");
+    activeArt?.link.removeAttribute("aria-current");
+    activeSec = section;
+    activeArt = child;
+    section.group.classList.add("current");
+    section.link.setAttribute("aria-current", "location");
+    child?.link.setAttribute("aria-current", "location");
+    revealEntry();
   }
   addEventListener("scroll", track, { passive: true });
   addEventListener("resize", track);

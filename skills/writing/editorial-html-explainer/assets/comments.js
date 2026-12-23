@@ -317,6 +317,7 @@
     var triggerBtn = document.getElementById("comments-toggle");
     var directory = document.getElementById("directory");
     var indexBtn = document.getElementById("index-open");
+    var leftBtn = document.getElementById("left-toc-toggle");
     var composerQuote = composer.querySelector("[data-ed-quote]");
     var composerInput = composer.querySelector("[data-ed-input]");
     var composerAuthor = composer.querySelector("[data-ed-author]");
@@ -337,7 +338,7 @@
     document.body.appendChild(notes);
     var notebook;
     var activePane = null;
-    // All views share the same dock. Remember each orientation's size separately.
+    // Notes and annotations share the resizable dock.
     var prefs = global.editorialPreferences;
     var dockKey = "ed-dock-position-v1";
     var widthKey = "ed-dock-ratio-v1", heightKey = "ed-dock-height-v1";
@@ -380,7 +381,7 @@
     });
     function layoutDock() {
       document.body.classList.toggle("ed-dock-bottom", bottom && !!activePane);
-      if (!activePane) return;
+      if (!activePane) return layoutDirectory();
       divider.setAttribute("aria-controls", activePane.id);
       divider.setAttribute("aria-orientation", bottom ? "horizontal" : "vertical");
       divider.setAttribute("aria-label", bottom ? "调整底栏高度" : "调整右栏宽度");
@@ -516,6 +517,7 @@
       divider.setAttribute("aria-valuemax", Math.round(max * 100 / available));
       divider.setAttribute("aria-valuenow", Math.round(px * 100 / available));
       divider.setAttribute("aria-valuetext", Math.round(px) + " 像素");
+      layoutDirectory();
       if (point) restoreReading(point);
     }
     function saveSize() {
@@ -553,6 +555,7 @@
     });
     window.addEventListener("resize", function () {
       if (activePane) sizeDock();
+      else layoutDirectory();
     });
 
     function cancelDelete() {
@@ -1365,9 +1368,7 @@
         });
       }
       drawer.hidden = panel !== drawer;
-      if (directory) directory.hidden = panel !== directory;
       if (triggerBtn) triggerBtn.setAttribute("aria-expanded", String(panel === drawer));
-      if (indexBtn) indexBtn.setAttribute("aria-expanded", String(panel === directory));
       document.body.classList.toggle("ed-dock-open", !!panel);
       layoutDock();
       if (point) restoreReading(point);
@@ -1613,15 +1614,15 @@
     function buildCleanHtml() {
       var clone = document.documentElement.cloneNode(true);
       clone.style.removeProperty("--ed-drawer-h");
+      clone.style.removeProperty("--ed-prose-size");
+      clone.style.removeProperty("--ed-caption-size");
       var cloneBody = clone.querySelector("body");
       if (cloneBody) {
-        cloneBody.classList.remove("ed-dock-open", "ed-dock-bottom", "ed-resizing");
+        cloneBody.classList.remove("ed-dock-open", "ed-dock-bottom", "ed-resizing", "ed-toc-left", "ed-toc-overlay");
         cloneBody.style.removeProperty("--ed-drawer-w");
       }
-      clone.querySelectorAll("#directory, #preset-list, #settings-list").forEach(function (el) { el.hidden = true; });
-      clone.querySelectorAll(".tools [aria-expanded]").forEach(function (el) { el.setAttribute("aria-expanded", "false"); });
-      // Remove comment runtime overlays from clone
-      clone.querySelectorAll(".ed-export, #ed-library, .ed-sel-bar, .ed-composer, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
+      // The reader rebuilds its controls and directory from the article.
+      clone.querySelectorAll("[data-editorial-ui], .ed-sel-bar, .ed-composer, #annotations, #notes, .ed-preview, .ed-divider, .diagram-lb").forEach(function (n) { n.remove(); });
       // Unwrap inline marks in clone so saved HTML text stays clean
       unwrapMarks(clone);
       // Restore clean Mermaid source so next load re-renders crisply
@@ -1630,12 +1631,7 @@
         pre.removeAttribute("data-processed");
         pre.removeAttribute("data-zoom-bound");
       });
-      // Reset progress bar & open dialogs
-      var prog = clone.querySelector("#progress");
-      if (prog) prog.style.transform = "scaleX(0)";
       clone.querySelectorAll("dialog[open]").forEach(function (d) { d.removeAttribute("open"); });
-      var tip = clone.querySelector("#tooltip");
-      if (tip) tip.hidden = true;
       // Write canonical JSON payload
       var dataNode = clone.querySelector("#" + DATA_ID);
       if (!dataNode) {
@@ -1923,7 +1919,8 @@
       if (e.key === "Escape") {
         if (cancelDelete()) { e.preventDefault(); return; }
         if (!selBar.hidden) hideSelBar();
-        else if (directory && !directory.hidden) setDock(null);
+        else if (!directory.hidden && (!activePane || directory.contains(e.target) || e.target === leftBtn ||
+          e.target === indexBtn || document.body.classList.contains("ed-toc-overlay"))) chooseDirectory(false);
         else if (!drawer.hidden) closeDrawer();
         else if (!notes.hidden) setDock(null);
         return;
@@ -1977,10 +1974,46 @@
       }
     }, true);
 
-    if (indexBtn && directory) {
-      indexBtn.addEventListener("click", function () { setDock(directory.hidden ? directory : null); });
-      directory.querySelector("[data-ed-close]").addEventListener("click", function () { setDock(null); });
+    // Keep the left outline independent of the right/bottom editing dock.
+    function layoutDirectory() {
+      var room = document.documentElement.clientWidth - (activePane && !bottom ? paneSize() : 0);
+      document.body.classList.toggle("ed-toc-overlay", !directory.hidden && room < directory.offsetWidth + 360);
     }
+    // Dismissing the narrow overlay leaves the explicit choice intact.
+    var directoryKey = "ed-directory-v1", directoryChoice;
+    function chooseDirectory(open) {
+      directoryChoice = open ? "open" : "closed";
+      prefs.set(directoryKey, directoryChoice);
+      setDirectory(open);
+    }
+    function refreshDirectory() {
+      var choice = prefs.get(directoryKey);
+      if (!choice || choice === directoryChoice) return;
+      directoryChoice = choice;
+      setDirectory(choice === "open");
+    }
+    function setDirectory(open) {
+      if (open === !directory.hidden) return;
+      var point = readingPosition();
+      hideSelBar();
+      directory.hidden = !open;
+      document.body.classList.toggle("ed-toc-left", open);
+      layoutDirectory();
+      indexBtn.setAttribute("aria-expanded", String(open));
+      leftBtn.setAttribute("aria-expanded", String(open));
+      leftBtn.title = open ? "收起左侧目录" : "展开左侧目录";
+      leftBtn.setAttribute("aria-label", leftBtn.title);
+      restoreReading(point);
+    }
+    refreshDirectory();
+    prefs.onRefresh(refreshDirectory);
+    [indexBtn, leftBtn].forEach(function (button) {
+      button.addEventListener("click", function () { chooseDirectory(directory.hidden); });
+    });
+    document.addEventListener("click", function (event) {
+      if (!document.body.classList.contains("ed-toc-overlay")) return;
+      if (event.target.closest(".pe-reading, #directory a[href]")) setDirectory(false);
+    });
     if (triggerBtn) {
       triggerBtn.addEventListener("click", function () {
         if (!drawer.hidden) closeDrawer();
@@ -2166,6 +2199,14 @@
     // Expose tiny test/inspection API
     global.EditorialComments = {
       getState: function () { return state; },
+      pinReadingPosition: function () {
+        // A narrow settings popup can cover the point used for hit testing.
+        var list = document.getElementById("settings-list");
+        list.style.pointerEvents = "none";
+        var point = readingPosition();
+        list.style.removeProperty("pointer-events");
+        return function () { restoreReading(point); };
+      },
       openDrawer: openDrawer,
       closeDrawer: closeDrawer,
       buildCleanHtml: buildCleanHtml,
