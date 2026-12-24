@@ -1,5 +1,5 @@
 // Keep navigation outside the editable document and the saved Markdown.
-export function createOutline({ panel, rich, source, focusEditor }) {
+export function createOutline({ panel, rich, source, focusEditor, signal }) {
   const body = panel.querySelector(".en-body");
   const toc = panel.querySelector(".en-toc");
   const mirror = panel.querySelector(".en-measure");
@@ -120,7 +120,7 @@ export function createOutline({ panel, rich, source, focusEditor }) {
   toc.addEventListener("mousedown", e => e.preventDefault());
   document.addEventListener("pointerdown", e => {
     if (toc.classList.contains("is-open") && !toc.contains(e.target)) expand(false);
-  });
+  }, { signal });
   toc.addEventListener("click", e => {
     const item = e.target.closest("button");
     if (!item) return;
@@ -136,6 +136,11 @@ export function createOutline({ panel, rich, source, focusEditor }) {
       expand(false);
       if (toc.contains(document.activeElement)) focusEditor();
     }
+  }, { signal });
+  signal.addEventListener("abort", () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
   });
   return update;
 }

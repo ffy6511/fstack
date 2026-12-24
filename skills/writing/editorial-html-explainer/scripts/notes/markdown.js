@@ -35,7 +35,7 @@ export function markdownProps(label, getEditor) {
       const data = event.clipboardData;
       const text = data?.getData("text/plain");
       if (!text || data.getData("text/html") || view.state.selection.$from.parent.type.spec.code) return false;
-      if (!/\[\[[#@][^\]\n]+\]\]|(^|\n)(#{1,6} |[-*] |\d+\. |> |```)|\*\*.+\*\*|\[.+\]\(.+\)/.test(text)) return false;
+      if (!/\[\[[^\[\]\n]+\]\]|(^|\n)(#{1,6} |[-*] |\d+\. |> |```)|\*\*.+\*\*|\[.+\]\(.+\)/.test(text)) return false;
       return getEditor().commands.insertContent(text, { contentType: "markdown" });
     }
   };
@@ -76,7 +76,7 @@ function mount(host, text, placeholder) {
 }
 window.editorialMarkdown = {
   mount, dispose,
-  focus(host) { drafts.get(host)?.view.dom.focus({ preventScroll: true }); },
+  focus(host) { drafts.get(host)?.view.focus(); },
   value(host) {
     const editor = drafts.get(host);
     if (!editor || editor.isEmpty) return "";

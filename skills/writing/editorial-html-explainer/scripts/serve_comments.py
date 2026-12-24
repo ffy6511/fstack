@@ -9,6 +9,8 @@ from datetime import datetime
 from functools import lru_cache
 import html as markup
 import json
+import ipaddress
+import socket
 import os
 from pathlib import Path
 import re
@@ -21,9 +23,10 @@ import sys
 import tempfile
 import threading
 import time
-from http.client import HTTPConnection, HTTPException
+from html.parser import HTMLParser
+from http.client import HTTPConnection, HTTPSConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 
 SCRIPT = re.compile(rb"<script\b([^>]*)>(.*?)</script\s*>", re.I | re.S)
@@ -106,6 +109,12 @@ def favorite(thread, at):
         thread["favoritedAt"] = at
 
 
+def check_tooltip(anchor, replies):
+    if (anchor.get("type") != "text" or anchor.get("source") == "note" or not string(anchor, "quote").strip()
+            or len(replies) != 1 or not string(replies[0], "text").strip()):
+        raise ValueError("Expected one definition on article text")
+
+
 def apply_edit(data, edit):
     """Apply only the fields changed by this operation, including on a stale tab."""
     action = string(edit, "action")
@@ -114,14 +123,18 @@ def apply_edit(data, edit):
     threads = data["threads"]
     deleted = data.setdefault("deletedIds", [])
     thread = next((t for t in threads if t["id"] == tid), None)
+    if thread and thread["status"] == "tooltip" and action in ("highlight", "reply", "removeReply", "status"):
+        raise ValueError("A tooltip has one editable definition")
     if action == "restore":
         if tid not in deleted or thread:
             return
         thread = edit["thread"]
-        if (thread["id"] != tid or thread["status"] not in ("highlight", "open", "solved")
+        if (thread["id"] != tid or thread["status"] not in ("highlight", "open", "solved", "tooltip")
                 or thread["anchor"]["type"] not in ("page", "text")
                 or not isinstance(thread["replies"], list)):
             raise ValueError("Invalid annotation")
+        if thread["status"] == "tooltip":
+            check_tooltip(thread["anchor"], thread["replies"])
         deleted.remove(tid)
         threads.insert(max(0, edit["index"]), thread)
     elif tid in deleted:
@@ -174,7 +187,10 @@ def apply_edit(data, edit):
             anchor = edit["anchor"]
             if anchor["type"] not in ("page", "text"):
                 raise ValueError("Invalid anchor")
-            thread = dict(id=tid, status="open", anchor=anchor, replies=[], solvedBy=None, solvedAt=None)
+            status = "tooltip" if edit.get("status") == "tooltip" else "open"
+            if status == "tooltip":
+                check_tooltip(anchor, [reply])
+            thread = dict(id=tid, status=status, anchor=anchor, replies=[], solvedBy=None, solvedAt=None)
             threads.insert(0, thread)
         if not thread:
             raise ValueError("Unknown thread")
@@ -222,15 +238,24 @@ def replace_file(path, original, content):
         temp.unlink(missing_ok=True)
 
 
+def notebook_path(document):
+    return document if document.suffix == ".md" else document.with_suffix(".notes.md")
+
+
 def note_request(document, request):
     """The client supplies text only. Never overwrite a changed sidecar."""
-    path = document.with_suffix(".notes.md")
+    path = notebook_path(document)
+    if path == document and (not path.is_file() or path.resolve() != path):
+        raise ValueError("Global note moved or missing")
     if path.is_symlink():
         raise ValueError("Expected a regular note")
     original = path.read_bytes() if path.exists() else None
     text = (original or b"").decode("utf-8")
     if request == {}:
-        return json.dumps({"markdown": text}, ensure_ascii=False).encode("utf-8")
+        with closing(library_db()) as db:
+            row = db.execute("SELECT position FROM note_positions WHERE path=?", (str(path),)).fetchone()
+        return json.dumps({"markdown": text, "position": json.loads(row[0]) if row else None},
+                          ensure_ascii=False).encode("utf-8")
     markdown = request["markdown"]
     if not isinstance(markdown, str):
         raise ValueError("Invalid note")
@@ -241,10 +266,32 @@ def note_request(document, request):
     return b""
 
 
-def library_db():
+def library_root():
     root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "editorial-html-explainer"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return sqlite3.connect(root / "library.sqlite3")
+    return root.resolve()
+
+
+def library_db():
+    db = sqlite3.connect(library_root() / "library.sqlite3")
+    db.execute("""CREATE TABLE IF NOT EXISTS global_notes (
+        path TEXT PRIMARY KEY, title TEXT NOT NULL, ref_key TEXT UNIQUE NOT NULL, opened REAL DEFAULT 0
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS articles (
+        path TEXT PRIMARY KEY, title TEXT NOT NULL, opened REAL DEFAULT 0, position TEXT
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS bookmarks (
+        path TEXT PRIMARY KEY, href TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+        ref_key TEXT UNIQUE NOT NULL, opened REAL DEFAULT 0, hidden INTEGER DEFAULT 0
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS note_positions (
+        path TEXT PRIMARY KEY, position TEXT NOT NULL, updated INTEGER NOT NULL
+    )""")
+    db.execute("CREATE TABLE IF NOT EXISTS read_documents (path TEXT PRIMARY KEY)")
+    db.execute("""CREATE TABLE IF NOT EXISTS article_labels (
+        path TEXT PRIMARY KEY, alias TEXT DEFAULT '', tags TEXT DEFAULT '[]', hidden INTEGER DEFAULT 0
+    )""")
+    return db
 
 
 def read_document(path):
@@ -259,12 +306,6 @@ def register(path, html):
     match = re.search(rb"<title\b[^>]*>(.*?)</title\s*>", html, re.I | re.S)
     title = markup.unescape(match[1].decode("utf-8")).strip() if match else path.stem
     with closing(library_db()) as db, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS articles (
-            path TEXT PRIMARY KEY, title TEXT NOT NULL, opened REAL DEFAULT 0, position TEXT
-        )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS article_labels (
-            path TEXT PRIMARY KEY, alias TEXT DEFAULT '', tags TEXT DEFAULT '[]', hidden INTEGER DEFAULT 0
-        )""")
         db.execute("UPDATE article_labels SET hidden=0 WHERE path=? AND hidden=1", (str(path),))
         db.execute("""INSERT INTO articles(path, title) VALUES (?, ?)
                       ON CONFLICT(path) DO UPDATE SET title=excluded.title""", (str(path), title))
@@ -294,23 +335,39 @@ def lookup(server, mapping, key):
     if key not in mapping:
         # Another launcher may have added an article since this process started.
         with closing(library_db()) as db:
-            for (path,) in db.execute("SELECT path FROM articles"):
+            for (path,) in db.execute("SELECT path FROM articles UNION ALL SELECT path FROM global_notes UNION ALL SELECT path FROM bookmarks"):
                 document_route(server, Path(path))
     return mapping.get(key)
 
 
+def save_labels(db, path, alias, category):
+    if not isinstance(alias, str) or len(alias) > 160:
+        raise ValueError("请填写不超过 160 字的标题")
+    if (not isinstance(category, str) or len(category) > 48 or re.search(r"[#，,\r\n]", category)
+            or category.strip() == "全部"):
+        raise ValueError("请输入一个分类名称，不能用分隔符或“全部”")
+    category = category.strip()
+    tags = [] if category in ("", "未分类") else [category]
+    db.execute("""INSERT INTO article_labels(path,alias,tags) VALUES(?,?,?)
+                  ON CONFLICT(path) DO UPDATE SET alias=excluded.alias,tags=excluded.tags,hidden=0""",
+               (str(path), alias.strip(), json.dumps(tags)))
+
+
 def update_article(path, data):
-    """The token selects the registered article. No pathname is accepted from the browser."""
+    """Only the registered article or bookmark token selects the document."""
+    if not isinstance(data, dict):
+        raise ValueError("Invalid library action")
     with closing(library_db()) as db, db:
-        db.execute("INSERT OR IGNORE INTO article_labels(path) VALUES (?)", (str(path),))
-        if data == {"action": "remove"}:
-            db.execute("UPDATE article_labels SET hidden=1 WHERE path=?", (str(path),))
-        elif data["action"] == "label":
-            alias = data["alias"]
-            if not isinstance(alias, str) or len(alias) > 160:
-                raise ValueError("Invalid display name")
-            db.execute("UPDATE article_labels SET alias=?, tags=?, hidden=0 WHERE path=?",
-                       (alias.strip(), json.dumps(clean_tags(data["tags"])), str(path)))
+        if data == {"action": "remove"} and path.suffix != ".md":
+            db.execute("""INSERT INTO article_labels(path,hidden) VALUES (?,1)
+                          ON CONFLICT(path) DO UPDATE SET hidden=1""", (str(path),))
+        elif data.get("action") == "label":
+            save_labels(db, path, data["alias"], data["category"])
+        elif data.get("action") == "reading" and type(data.get("read")) is bool:
+            if data["read"]:
+                db.execute("INSERT OR IGNORE INTO read_documents(path) VALUES (?)", (str(path),))
+            else:
+                db.execute("DELETE FROM read_documents WHERE path=?", (str(path),))
         else:
             raise ValueError("Invalid library action")
 
@@ -324,9 +381,259 @@ def favorite_summary(path, modified_ns, size):
             sorted({tag for t in threads for tag in t.get("tags", [])}))
 
 
+# Notebook references are derived from the saved Markdown. Never index example code.
+WIKI_LINK = re.compile(r"(?<!\\)\[\[([^\[\]\n|]+)(?:\|[^\[\]\n]*)?\]\]")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+@lru_cache(maxsize=512)
+def note_links(path, modified_ns, size):
+    links = []
+    fence = ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if fence:
+            if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
+                fence = ""
+            continue
+        match = FENCE.match(line)
+        if match:
+            fence = match[1]
+            continue
+        if line.startswith(("    ", "\t")):
+            continue
+        line = re.sub(r"(`+).*?\1", "", line)
+        for target in WIKI_LINK.findall(line):
+            target = target.strip()
+            if target and target[0] not in "#@":
+                links.append(target)
+    return links
+
+
+def outgoing(path):
+    note = notebook_path(path)
+    try:
+        if note.is_file() and note.resolve() == note:
+            info = note.stat()
+            return note_links(note, info.st_mtime_ns, info.st_size)
+    except (OSError, UnicodeError):
+        pass
+    return []
+
+
+def reference_keys(db):
+    # Reserve keys for hidden and absent files too. Later registrations cannot
+    # silently steal a saved reference to an earlier file with the same stem.
+    keys = {name: key for name, key in db.execute("SELECT path, ref_key FROM global_notes UNION ALL SELECT path, ref_key FROM bookmarks")}
+    used = {key.casefold() for key in keys.values()}
+    for (name,) in db.execute("SELECT path FROM articles ORDER BY rowid"):
+        stem = re.sub(r"[\[\]#@|\r\n]", "-", Path(name).stem).strip() or "article"
+        key = stem
+        n = 1
+        while key.casefold() in used:
+            n += 1
+            key = f"{stem}~{n}"
+        keys[name] = key
+        used.add(key.casefold())
+    return keys
+
+
+def create_global_note(title, directory=""):
+    if not isinstance(title, str) or not isinstance(directory, str):
+        raise ValueError("请填写笔记名称和文件夹")
+    title = re.sub(r"\.md$", "", title.strip(), flags=re.I).strip()
+    if (not title or title.startswith(".") or title.lower().endswith(".notes") or
+            re.search(r"[/\\\x00-\x1f]", title) or len(title.encode()) > 240):
+        raise ValueError("请使用有效的文件名，避开隐藏文件和 .notes.md 后缀")
+    if directory.strip():
+        folder = Path(directory.strip())
+        if not folder.is_absolute() and not directory.strip().startswith("~/"):
+            raise ValueError("请填写文件夹的绝对路径或 ~/ 开头的路径")
+        folder = folder.expanduser()
+        if not folder.is_dir():
+            raise ValueError("找不到这个文件夹，请填写已有的文件夹路径")
+    else:
+        folder = library_root() / "notes"
+        folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder.resolve() / (title + ".md")
+    with closing(library_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        keys = reference_keys(db)
+        if str(path) in keys or path.exists() or path.is_symlink():
+            raise ValueError("同名文件已存在或已登记，请换一个名称或位置")
+        stem = "笔记:" + re.sub(r"[\[\]#@|]", "-", title)
+        used = {k.casefold() for k in keys.values()}
+        key, n = stem, 1
+        while key.casefold() in used:
+            n += 1
+            key = f"{stem}~{n}"
+        db.execute("INSERT INTO global_notes(path,title,ref_key,opened) VALUES(?,?,?,?)",
+                   (str(path), title, key, time.time()))
+        # File creation must succeed exclusively before the registration is committed.
+        path.touch(mode=0o600, exist_ok=False)
+    return path, key
+
+
+def web_address(href):
+    if not isinstance(href, str) or len(href) > 8192 or re.search(r"[\\\x00-\x20]", href):
+        raise ValueError("请检查网址和标题")
+    try:
+        parts = urlsplit(href)
+        if (parts.scheme not in ("https", "http") or not parts.hostname or
+                parts.username is not None or parts.port == 0):
+            raise ValueError()
+    except ValueError:
+        raise ValueError("请输入有效的 http 或 https 网址") from None
+    return parts
+
+
+class PageTitle(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.in_title = False
+        self.text = []
+        self.social = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title" and not self.text:
+            self.in_title = True
+        elif tag == "meta":
+            meta = dict(attrs)
+            if (meta.get("property") or meta.get("name") or "").lower() in ("og:title", "twitter:title"):
+                self.social = self.social or meta.get("content") or ""
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("title", "head"):
+            self.in_title = False
+
+
+def extract_title(raw, charset=None):
+    if not charset:
+        match = re.search(rb"""<meta\s[^>]*?charset\s*=\s*["']?([a-zA-Z0-9._-]+)""", raw[:4096], re.I)
+        charset = match[1].decode() if match else "utf-8"
+    parser = PageTitle()
+    try:
+        text = raw.decode(charset, "replace")
+    except (LookupError, ValueError):
+        text = raw.decode("utf-8", "replace")
+    parser.feed(text)
+    return " ".join(("".join(parser.text).strip() or parser.social).split())[:160]
+
+
+def public_connection(address, timeout, source_address=None):
+    # Connect to the validated IP, retaining the original hostname for TLS and Host.
+    host, port = address
+    for family, _, _, _, endpoint in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        ip = ipaddress.ip_address(endpoint[0])
+        if ip.is_global and not ip.is_multicast:
+            return socket.create_connection((str(ip), port), timeout, source_address)
+    raise ValueError("Expected a public web address")
+
+
+def bookmark_title(href):
+    # This lookup never holds the notebook write lock or sends browser cookies.
+    deadline = time.monotonic() + 5
+    for _ in range(5):
+        parts = web_address(href)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        client = HTTPSConnection if parts.scheme == "https" else HTTPConnection
+        with closing(client(parts.hostname, parts.port, timeout=min(remaining, 3))) as conn:
+            conn._create_connection = public_connection
+            target = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+            conn.request("GET", target, headers={"Accept": "text/html, application/xhtml+xml",
+                                                 "User-Agent": "Editorial-Bookmark/1.0"})
+            with conn.getresponse() as response:
+                if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
+                    href = urljoin(href, response.getheader("Location"))
+                    continue
+                if response.status != 200 or response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+                    break
+                raw = bytearray()
+                while len(raw) < 196608 and time.monotonic() < deadline:
+                    block = response.read1(16384)
+                    if not block:
+                        break
+                    raw.extend(block)
+                    if b"</title>" in raw.lower() or b"</head>" in raw.lower():
+                        break
+                return extract_title(bytes(raw), response.headers.get_content_charset())
+    return ""
+
+
+def add_bookmark(href, title, category=""):
+    parts = web_address(href)
+    if not isinstance(title, str) or len(title) > 160:
+        raise ValueError("请检查标题")
+    title = title.strip() or (parts.hostname + unquote(parts.path).rstrip("/"))[:160]
+    with closing(library_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute("SELECT path,hidden FROM bookmarks WHERE href=?", (href,)).fetchone()
+        if existing:
+            if not existing[1]:
+                raise ValueError("这个网址已收藏")
+            db.execute("UPDATE bookmarks SET hidden=0,opened=? WHERE href=?", (time.time(), href))
+            save_labels(db, existing[0], title, category)
+            return Path(existing[0])
+        stem = re.sub(r'[\\/\x00-\x1f#@|\[\]:]', "-", title).strip(". ")[:42] or "网页"
+        folder = library_root() / "notes"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path = folder.resolve() / f"{stem}-{secrets.token_hex(5)}.md"
+        used = {key.casefold() for key in reference_keys(db).values()}
+        key, n = "书签:" + stem, 1
+        while key.casefold() in used:
+            n += 1
+            key = f"书签:{stem}~{n}"
+        db.execute("INSERT INTO bookmarks(path,href,title,ref_key,opened) VALUES(?,?,?,?,?)",
+                   (str(path), href, title, key, time.time()))
+        save_labels(db, path, "", category)
+        return path
+
+
+def bookmark_for(path):
+    if path.suffix != ".md":
+        return None
+    with closing(library_db()) as db:
+        return db.execute("""SELECT coalesce(nullif(l.alias,''),b.title),b.href FROM bookmarks b
+                             LEFT JOIN article_labels l ON l.path=b.path WHERE b.path=?""", (str(path),)).fetchone()
+
+
+def bookmark_page(title, href):
+    url = markup.escape(href)
+    content = (f'<div class="ed-web-address"><span dir="ltr" title="{url}">{url}</span>'
+               f'<a href="{url}" target="_blank" rel="noopener noreferrer" '
+               'title="网站不允许嵌入时，请在新标签页打开原文">打开原文 ↗</a></div>'
+               f'<iframe title="{markup.escape(title)}" src="{url}" referrerpolicy="no-referrer" '
+               'sandbox="allow-scripts allow-same-origin allow-forms allow-popups" allowfullscreen></iframe>')
+    return reader_page(title, "data-bookmark", content)
+
+
+def global_page(path):
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError("Missing global note")
+    return reader_page(path.stem, "data-global-note", "")
+
+
+def reader_page(title, attribute, content, assets="assets/"):
+    title = markup.escape(title)
+    styles = "".join(f'<link rel="stylesheet" href="{assets}{f}">' for f in SHARED_FILES if f.endswith(".css"))
+    scripts = "".join(f'<script data-editorial-js="{f}" src="{assets}{f}"></script>'
+                      for f in SHARED_FILES if f.endswith(".js"))
+    return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{title}</title>{styles}</head><body {attribute}>'
+            f'<div class="pe-reading" data-title="{title}"><main>{content}</main></div>{scripts}</body></html>').encode()
+
+
 def library_request(server, current):
     items = []
     with closing(library_db()) as db:
+        keys = reference_keys(db)
+        read = {name for (name,) in db.execute("SELECT path FROM read_documents")}
         rows = db.execute("""SELECT a.path,a.title,b.alias,b.tags FROM articles a
             LEFT JOIN article_labels b ON a.path=b.path WHERE coalesce(b.hidden,0)=0
             ORDER BY a.opened DESC, a.title""")
@@ -340,10 +647,56 @@ def library_request(server, current):
             except (OSError, ValueError, TypeError, KeyError):
                 continue
             display = "~/" + str(path.relative_to(Path.home())) if path.is_relative_to(Path.home()) else name
-            items.append(dict(title=alias or title, originalTitle=title, alias=alias or "",
-                              path=display, current=path == current, tags=json.loads(tags or "[]"),
+            items.append(dict(kind="article", read=name in read, title=alias or title, originalTitle=title, alias=alias or "",
+                              path=display, refKey=keys[name], outgoing=outgoing(path),
+                              current=path == current, category=next(iter(json.loads(tags or "[]")), ""),
                               favorites=favorites, threadTags=thread_tags, url=document_route(server, path)))
+        for name, title in db.execute("SELECT path,title FROM global_notes ORDER BY opened DESC,title"):
+            path = Path(name)
+            if not path.is_file() or path.resolve() != path:
+                continue
+            display = "~/" + str(path.relative_to(Path.home())) if path.is_relative_to(Path.home()) else name
+            items.append(dict(kind="note", title=title, originalTitle=title, alias="", category="",
+                              path=display, refKey=keys[name], outgoing=outgoing(path), current=path == current,
+                              favorites=[], threadTags=[], url=document_route(server, path)))
+        rows = db.execute("""SELECT b.path,b.title,b.href,l.alias,l.tags FROM bookmarks b
+                             LEFT JOIN article_labels l ON l.path=b.path WHERE b.hidden=0 ORDER BY b.opened DESC""")
+        for name, title, href, alias, tags in rows:
+            path = Path(name)
+            items.append(dict(kind="bookmark", read=name in read, title=alias or title, originalTitle=title,
+                              alias=alias or "", category=next(iter(json.loads(tags or "[]")), ""),
+                              path=name, href=href, refKey=keys[name], outgoing=outgoing(path), current=path == current,
+                              favorites=[], threadTags=[], url=document_route(server, path)))
     return json.dumps(items, ensure_ascii=False).encode()
+
+
+def save_note_position(document, data):
+    """Only the registered document determines the notebook path."""
+    if not isinstance(data, dict) or set(data) != {"position", "updated"}:
+        raise ValueError("Invalid note position")
+    pos, updated = data["position"], data["updated"]
+    if type(updated) is not int or not 0 <= updated <= 2**53 - 1:
+        raise ValueError("updated")
+    if not isinstance(pos, dict) or type(pos.get("raw")) is not bool:
+        raise ValueError("raw")
+    if type(pos.get("top")) not in (int, float) or not 0 <= pos["top"] <= 2**31 - 1:
+        raise ValueError("top")
+    if pos["raw"]:
+        if set(pos) != {"raw", "top", "start", "end", "direction"} or pos["direction"] not in ("forward", "backward", "none"):
+            raise ValueError("Source selection")
+        offsets = ("start", "end")
+    else:
+        if set(pos) != {"raw", "top", "anchor", "head"}:
+            raise ValueError("Rich selection")
+        offsets = ("anchor", "head")
+    if any(type(pos[k]) is not int or not 0 <= pos[k] <= 2**31 - 1 for k in offsets):
+        raise ValueError("Selection offset")
+    # Timestamp zero imports a legacy browser position only into an empty row.
+    with closing(library_db()) as db, db:
+        db.execute("""INSERT INTO note_positions(path, position, updated) VALUES (?, ?, ?)
+                      ON CONFLICT(path) DO UPDATE SET position=excluded.position, updated=excluded.updated
+                      WHERE excluded.updated > note_positions.updated""",
+                   (str(notebook_path(document)), json.dumps(pos), updated))
 
 
 def position_request(path, data):
@@ -364,6 +717,27 @@ def position_request(path, data):
         return b""
 
 
+def preview_origin(server, headers):
+    """Serve terminates HTTPS and supplies the authenticated owner's login on loopback."""
+    host = headers.get("Host", "")
+    if headers.get_all("Host") != [host]:
+        return None
+    if host == server.host and not any(k in headers for k in (
+            "Tailscale-User-Login", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host")):
+        return "http://" + host
+    if server.server_port != PORT or not re.fullmatch(r"[a-z0-9-]+[.][a-z0-9-]+[.]ts[.]net", host):
+        return None
+    try:
+        access = json.loads((library_root() / "tailscale.json").read_text(encoding="utf-8"))
+        login = access["login"]
+        if (host == access["host"] and isinstance(login, str) and login and
+                headers.get_all("Tailscale-User-Login") == [login]):
+            return "https://" + host
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
@@ -382,7 +756,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         # Launchers identify this library before sending any private article URL.
-        if self.path != "/" or self.headers.get("Host") != self.server.host:
+        if self.path != "/" or preview_origin(self.server, self.headers) != "http://" + self.server.host:
             return self.respond(404)
         self.send_response(204)
         self.send_header("X-Editorial-Server", identity(self.server.key))
@@ -391,12 +765,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         server = self.server
-        if self.headers.get("Host") != server.host:
+        origin = preview_origin(server, self.headers)
+        if not origin:
             return self.respond(404)
+        if self.path == "/" and origin.startswith("https://"):
+            # Reuse the existing asset and API scope without opening a document.
+            folder = server.route.rsplit("/", 1)[0]
+            return self.respond(200, reader_page("文章库", "data-library-home", "", folder + "/assets/"))
         resource = re.fullmatch(r"/editorial/([a-f0-9]{48})/assets/([\w.-]+)", self.path)
         if resource:
             token, name = resource.groups()
-            if name not in SHARED_FILES or not lookup(server, server.documents, token):
+            if name not in (*SHARED_FILES, "highlight.min.js") or not lookup(server, server.documents, token):
                 return self.respond(404)
             try:
                 data = (ASSETS / name).read_bytes()
@@ -410,9 +789,15 @@ class Handler(BaseHTTPRequestHandler):
         if document is None:
             return self.respond(404)
         try:
-            html = link_assets(read_document(document))
+            is_note = document.suffix == ".md"
+            bookmark = bookmark_for(document)
+            if bookmark:
+                html = bookmark_page(*bookmark)
+            else:
+                html = global_page(document) if is_note else link_assets(read_document(document))
             with closing(library_db()) as db, db:
-                db.execute("UPDATE articles SET opened=? WHERE path=?", (time.time(), str(document)))
+                table = "bookmarks" if bookmark else "global_notes" if is_note else "articles"
+                db.execute(f"UPDATE {table} SET opened=? WHERE path=?", (time.time(), str(document)))
         except (OSError, ValueError):
             return self.respond(404)
         self.respond(200, html)
@@ -420,39 +805,78 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         server = self.server
         token = self.headers.get("X-Editorial-Token", "")
-        if (self.headers.get("Host") != server.host or
-                self.headers.get("Origin") != "http://" + server.host or
+        origin = preview_origin(server, self.headers)
+        if (not origin or self.headers.get_all("Origin") != [origin] or
                 not re.fullmatch(r"[a-f0-9]{48}", token)):
             return self.respond(403)
         document = lookup(server, server.documents, token)
         if document is None:
             return self.respond(403)
-        if self.path not in ("/ping", "/comments", "/notes", "/library", "/position", "/threads"):
+        if self.path not in ("/ping", "/comments", "/notes", "/library", "/bookmark-title", "/position", "/note-position", "/threads", "/targets"):
             return self.respond(404)
         if self.path == "/ping":
             return self.respond(204)
+        is_note = document.suffix == ".md"
+        if is_note and self.path not in ("/library", "/bookmark-title", "/notes", "/note-position"):
+            return self.respond(404)
         if self.headers.get_content_type() != "application/json":
             return self.respond(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            limit = 4096 if self.path in ("/position", "/threads") else MAX_BODY
+            limit = 4096 if self.path in ("/position", "/note-position", "/threads") else MAX_BODY
+            if self.path == "/bookmark-title":
+                limit = 16384
             if not 0 < size <= limit:
                 return self.respond(413)
             payload = json.loads(self.rfile.read(size))
+            if self.path == "/bookmark-title":
+                try:
+                    title = bookmark_title(payload["href"])
+                except (ValueError, OSError, HTTPException, OverflowError):
+                    title = ""
+                return self.respond(200, json.dumps({"title": title}).encode(), "application/json")
             result = b""
             with server.lock:
                 if self.path == "/library":
                     if payload == {}:
                         result = library_request(server, document)
+                    elif isinstance(payload, dict) and payload.get("action") == "add-bookmark":
+                        try:
+                            path = add_bookmark(payload.get("href"), payload.get("title", ""), payload.get("category", ""))
+                        except ValueError as exc:
+                            return self.respond(409, json.dumps({"error": str(exc)}).encode(), "application/json")
+                        result = json.dumps(dict(url=document_route(server, path))).encode()
+                    elif payload == {"action": "remove-bookmark"} and bookmark_for(document):
+                        with closing(library_db()) as db, db:
+                            db.execute("UPDATE bookmarks SET hidden=1 WHERE path=?", (str(document),))
+                    elif isinstance(payload, dict) and payload.get("action") == "create-note":
+                        try:
+                            path, key = create_global_note(payload.get("title"), payload.get("directory", ""))
+                        except ValueError as exc:
+                            return self.respond(409, json.dumps({"error": str(exc)}).encode(), "application/json")
+                        result = json.dumps(dict(url=document_route(server, path), refKey=key)).encode()
+                    elif is_note and not bookmark_for(document):
+                        return self.respond(404)
                     else:
                         update_article(document, payload)
                 elif self.path == "/position":
                     result = position_request(document, payload)
                 elif document.is_symlink() or document.resolve() != document:
                     return self.respond(404)
+                elif self.path == "/note-position":
+                    save_note_position(document, payload)
+                elif self.path == "/targets":
+                    with closing(library_db()) as db:
+                        hidden = db.execute("SELECT hidden FROM article_labels WHERE path=?", (str(document),)).fetchone()
+                    if hidden and hidden[0]:
+                        return self.respond(404)
+                    # The shared directory builder reads an inert template, never a live page.
+                    result = json.dumps(read_document(document).decode("utf-8"), ensure_ascii=False).encode()
                 elif self.path == "/threads":
                     result = json.dumps(read_store(document.read_bytes())[1], ensure_ascii=False).encode()
                 elif self.path == "/notes":
+                    if payload == {} and is_note and not document.exists() and bookmark_for(document):
+                        document.touch(mode=0o600, exist_ok=False)
                     result = note_request(document, payload)
                 else:
                     write_edits(document, payload)
@@ -495,8 +919,17 @@ class PreviewServer(ThreadingHTTPServer):
         super().process_request(request, client_address)
 
 
+def registered_note(path):
+    with closing(library_db()) as db:
+        return db.execute("SELECT 1 FROM global_notes WHERE path=?", (str(path),)).fetchone() is not None
+
+
 def make_server(path, port=0):
-    register(path, link_assets(read_document(path)))
+    if path.suffix == ".md":
+        if not registered_note(path):
+            raise ValueError("Expected a registered global note")
+    else:
+        register(path, link_assets(read_document(path)))
     server = PreviewServer(("127.0.0.1", port), Handler)
     server.lock = threading.Lock()
     server.host = "127.0.0.1:" + str(server.server_port)
@@ -508,15 +941,18 @@ def make_server(path, port=0):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("html", type=Path)
+    parser.add_argument("document", type=Path)
     parser.add_argument("--link-assets", action="store_true", help="Point the document at the shared skill assets")
     parser.add_argument("--register", action="store_true", help="Add a trusted explainer without opening it")
     parser.add_argument("--port", type=int, default=PORT, help="Use 0 for an isolated disposable preview")
     parser.add_argument("--foreground", action="store_true", help="Keep the server in this process")
     args = parser.parse_args()
-    path = args.html.resolve(strict=True)
-    if path.suffix.lower() not in (".html", ".htm"):
-        parser.error("Expected an HTML document")
+    path = args.document.resolve(strict=True)
+    if path.suffix == ".md" and not (args.link_assets or args.register):
+        if not registered_note(path):
+            parser.error("Expected a registered global note")
+    elif path.suffix.lower() not in (".html", ".htm"):
+        parser.error("Expected an HTML document or registered global note")
     if args.link_assets:
         original = path.read_bytes()
         updated = link_assets(original, path)

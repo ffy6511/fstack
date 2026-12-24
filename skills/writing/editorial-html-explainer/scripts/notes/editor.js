@@ -1,12 +1,14 @@
+import "./graph.js";
 import { noteAnnotations } from "./annotations.js";
 import { createReferences } from "./references.js";
 import { createOutline } from "./outline.js";
 import { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 import { markdownExtensions, markdownProps } from "./markdown.js";
 import {
   createElement, Heading1, Heading2, Heading3, TextQuote, Bold, Italic, Underline,
   Strikethrough, Code, Highlighter, List, ListOrdered, ListTodo, Image as Picture,
-  Link, CodeXml, Eye, Download, Ellipsis, X, Undo2, Redo2, Check, RotateCw,
+  Link, CodeXml, Eye, Download, Ellipsis, X, Undo2, Redo2, Check, RotateCw, ArrowLeftRight, CornerUpLeft, Maximize2, Minimize2,
 } from "lucide";
 
 function icon(glyph) {
@@ -26,25 +28,29 @@ function button(name, title, glyph, run) {
   return el;
 }
 
-const draftKey = "ed-note-v1:" + location.pathname;
-function readDraft() {
+function readDraft(draftKey = "ed-note-v1:" + location.pathname) {
   try { return JSON.parse(localStorage.getItem(draftKey)); } catch { return null; }
 }
 async function readBase(post) {
   if (post) {
     const response = await post("/notes", {});
     if (!response.ok) throw new Error("读取全文笔记失败");
-    return (await response.json()).markdown;
+    return response.json();
   }
   const data = document.getElementById("editorial-notes-data");
-  return data ? JSON.parse(data.textContent).markdown : "";
+  return { markdown: data ? JSON.parse(data.textContent).markdown : "" };
 }
 
 // Export can read a note without mounting the editor or updating its sidecar.
 window.readEditorialNote = async (post, notebook) =>
-  notebook?.getMarkdown() ?? readDraft()?.markdown ?? readBase(post);
+  notebook?.getMarkdown() ?? readDraft()?.markdown ?? (await readBase(post)).markdown;
 
-window.mountEditorialNotes = function ({ panel, post, filename, close, annotations }) {
+window.mountEditorialNotes = function ({ panel, post, filename, close, annotations, owner, pick, goHome, fullscreen, selectNote, navigateArticle }) {
+  const lifecycle = new AbortController();
+  const { signal } = lifecycle;
+  const draftKey = "ed-note-v1:" + (owner?.url || location.pathname);
+  const globalNote = owner ? owner.kind !== "article" : document.body.matches("[data-global-note],[data-bookmark]");
+  panel.classList.toggle("en-global", globalNote);
   const name = filename.replace(/\.html?$/i, ".notes.md");
   let editor, base = "", markdown = "", timer, sending = false, sourceMode = false;
   let ready = false, loading = false, conflict = false;
@@ -60,12 +66,12 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
       <nav class="en-toc" aria-label="笔记目录" hidden></nav>
     </div>
     <div class="en-comment-warning" hidden role="alert">批注保存失败，请到「高亮与批注」重试。</div>
-    <div class="en-bottom"><div class="en-views"></div><span class="en-status" role="status"></span><span class="en-count"></span></div>`;
+    <div class="en-bottom"><div class="en-views"></div><span class="en-current" hidden></span><span class="en-status" role="status"></span><span class="en-count"></span></div>`;
   const $ = sel => panel.querySelector(sel);
   const status = $(".en-status"), rich = $(".en-rich"), source = $(".en-source");
-  const marks = noteAnnotations(annotations);
-  const refs = createReferences({ panel, rich, source, annotations, getEditor: () => editor });
-  const updateOutline = createOutline({ panel, rich, source, focusEditor });
+  const marks = noteAnnotations({ threads: () => owner ? [] : annotations.threads() });
+  const refs = createReferences({ panel, rich, source, annotations, post, owner, globalNote, signal, selectNote, navigateArticle, fullscreen, getEditor: () => editor });
+  const updateOutline = createOutline({ panel, rich, source, focusEditor, signal });
   const bar = $(".en-format"), row = $(".en-visible"), extra = $(".en-extra");
   const form = $(".en-address"), url = form.querySelector("input");
   const retry = button("retry", "重试保存", RotateCw, () => ready ? flush() : open());
@@ -81,7 +87,43 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
     }
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
-  $(".en-head-tools").append(retry, download, button("close", "关闭全文笔记", X, close));
+  const tools = $(".en-head-tools");
+  let expand;
+  function syncSize() {
+    if (!expand) return;
+    const full = panel.classList.contains("en-full");
+    expand.title = full ? "退出全屏" : "全屏显示";
+    expand.setAttribute("aria-label", expand.title);
+    expand.setAttribute("aria-pressed", String(full));
+    expand.replaceChildren(icon(full ? Minimize2 : Maximize2));
+  }
+  function bindTools() {
+    const label = $(".en-current");
+    label.hidden = !owner;
+    label.textContent = label.title = "";
+    panel.setAttribute("aria-label", owner?.title || (globalNote ? "全局笔记" : "全文笔记"));
+    tools.replaceChildren();
+    expand = null;
+    if (owner) {
+      label.textContent = owner.title;
+      label.title = (owner.kind === "bookmark" ? "书签笔记" : globalNote ? "全局笔记" : "文章笔记") + " · " + (owner.path || name);
+    }
+    if (goHome) tools.append(button("home", document.body.hasAttribute("data-bookmark") ? "返回当前书签笔记" : "返回当前文章笔记", CornerUpLeft, goHome));
+    if (pick) {
+      const choose = button("switch", "切换笔记", ArrowLeftRight, pick);
+      choose.setAttribute("aria-haspopup", "dialog");
+      tools.append(choose);
+    }
+    tools.append(retry, download);
+    if (fullscreen) {
+      expand = button("fullscreen", "全屏显示", Maximize2, () => fullscreen(!panel.classList.contains("en-full")));
+      tools.append(expand);
+      syncSize();
+    }
+    if (close) tools.append(button("close", "关闭笔记面板", X, close));
+  }
+  bindTools();
+  const navigationFailure = "文章加载失败，请重新点击链接";
   function message(text, error = false) {
     status.textContent = text;
     status.title = text;
@@ -117,24 +159,32 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
     conflict = true;
     message("文件已在别处修改。请先下载草稿，再刷新。", true);
   }
-  async function flush() {
+  // A switch joins any in-flight save, including edits queued during that request.
+  function flush() {
     clearTimeout(timer);
-    if (!post || !ready || sending || conflict) return;
-    sending = true;
+    if (sending) return sending;
+    if (!post || !ready || markdown === base) return Promise.resolve(true);
+    if (conflict) return Promise.resolve(false);
+    sending = save().finally(() => {
+      sending = false;
+      cache();
+    });
+    return sending;
+  }
+  async function save() {
     try {
       while (markdown !== base) {
         const sent = markdown;
         const response = await post("/notes", { base, markdown: sent });
-        if (response.status === 409) return warnConflict();
+        if (response.status === 409) { warnConflict(); return false; }
         if (response.status !== 204) throw new Error();
         base = sent;
       }
       message("已保存");
+      return true;
     } catch {
       message("保存失败，请重试或下载", true);
-    } finally {
-      sending = false;
-      cache();
+      return false;
     }
   }
 
@@ -265,8 +315,9 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
     more.hidden = !extra.children.length;
     menu(false);
   }
-  new ResizeObserver(fit).observe(bar);
-  document.addEventListener("pointerdown", e => { if (!bar.contains(e.target)) menu(false); });
+  const observer = new ResizeObserver(fit);
+  observer.observe(bar);
+  document.addEventListener("pointerdown", e => { if (!bar.contains(e.target)) menu(false); }, { signal });
   function refresh() {
     if (!editor) return;
     buttons.forEach((el, i) => {
@@ -288,10 +339,98 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
       onUpdate({ editor }) { if (!sourceMode && ready) changed(editor.getMarkdown()); },
       onTransaction({ editor, transaction }) {
         refresh();
-        if (transaction.docChanged || transaction.selectionSet) refs.suggest();
+        if (transaction.docChanged || transaction.selectionSet) {
+          refs.suggest();
+          if (!sourceMode) scheduleView();
+        }
       }
     });
     refresh();
+  }
+  // Each notebook has one persistent view, independent of the tab’s open panel and drafts.
+  const viewKey = "ed-note-view-v1:" + (owner?.url || location.pathname);
+  const body = $(".en-body");
+  let stopAlign = () => {}, viewTimer, lastView, lastMovement = 0;
+  function scheduleView() {
+    if (!ready || panel.hidden || signal.aborted) return;
+    lastMovement = Date.now();
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(rememberView, 180);
+  }
+  body.addEventListener("scroll", scheduleView, { passive: true, signal });
+  for (const type of ["scroll", "selectionchange", "select", "input"]) {
+    source.addEventListener(type, scheduleView, { signal });
+  }
+  function viewSnapshot() {
+    const selection = sourceMode
+      ? { start: source.selectionStart, end: source.selectionEnd, direction: source.selectionDirection }
+      : { anchor: editor.state.selection.anchor, head: editor.state.selection.head };
+    const area = sourceMode ? source : body;
+    return JSON.stringify({ ...selection, raw: sourceMode, top: Math.max(0, area.scrollTop) });
+  }
+  function rememberView() {
+    clearTimeout(viewTimer);
+    if (!ready || panel.hidden || signal.aborted) return;
+    const snapshot = viewSnapshot();
+    // Closing an idle tab must not replace a newer position saved in another tab.
+    if (snapshot === lastView) return;
+    lastView = snapshot;
+    if (post) {
+      savePosition(JSON.parse(snapshot), lastMovement || Date.now());
+    } else {
+      try { localStorage.setItem(viewKey, snapshot); } catch {}
+    }
+  }
+  async function savePosition(position, updated) {
+    try {
+      const response = await post("/note-position", { position, updated });
+      if (!response.ok) throw Error();
+      if (updated === 0) {
+        localStorage.removeItem(viewKey);
+        sessionStorage.removeItem(viewKey);
+      }
+    } catch {
+      if (!signal.aborted && lastView === JSON.stringify(position)) lastView = null;
+    }
+  }
+  function restoreView(position) {
+    let view = position;
+    if (!view) {
+      try {
+        view = JSON.parse(localStorage.getItem(viewKey) ?? sessionStorage.getItem(viewKey));
+      } catch {}
+    }
+    if (panel.hidden || !Number.isFinite(view?.top) ||
+        !(view.raw ? [view.start, view.end] : [view.anchor, view.head]).every(Number.isInteger)) return false;
+    if (post && !position) savePosition(view, 0);
+    if (view.raw) {
+      sourceStart = source.value = markdown;
+      setMode(true);
+      source.setSelectionRange(view.start, view.end, view.direction);
+    } else if (editor) {
+      const { doc, tr } = editor.state;
+      const point = pos => doc.resolve(Math.max(0, Math.min(pos, doc.content.size)));
+      editor.view.dispatch(tr.setSelection(TextSelection.between(point(view.anchor), point(view.head))));
+    } else return false;
+    const area = sourceMode ? source : body;
+    const align = () => { area.scrollTop = view.top; };
+    align();
+    // Embedded comments and images can change the available scroll range after first paint.
+    const pending = new AbortController();
+    const observer = new ResizeObserver(align);
+    observer.observe(rich);
+    observer.observe(area);
+    const timer = setTimeout(() => stopAlign(), 3000);
+    stopAlign = () => {
+      observer.disconnect();
+      pending.abort();
+      clearTimeout(timer);
+      stopAlign = () => {};
+    };
+    for (const event of ["pointerdown", "wheel", "touchstart", "keydown", "beforeinput"]) {
+      panel.addEventListener(event, stopAlign, { capture: true, passive: true, signal: pending.signal });
+    }
+    return true;
   }
   let sourceStart;
   const switcher = button("source", "查看 Markdown 源码", CodeXml, () => {
@@ -315,6 +454,7 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
     switcher.setAttribute("aria-label", switcher.title);
     switcher.setAttribute("aria-pressed", String(raw));
     switcher.replaceChildren(icon(raw ? Eye : CodeXml));
+    scheduleView();
     refresh();
     count();
   }
@@ -333,10 +473,22 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
       e.preventDefault();
       run(actions.find(item => item[0] === command));
     }
-  });
-  let targetId;
+  }, { signal });
+  let targetId, backlink;
+  function revealReference(raw, index) {
+    if (!ready) { backlink = { raw, index }; return; }
+    stopAlign();
+    if (sourceMode) switcher.click();
+    const target = [...rich.querySelectorAll("[data-remote-ref]")].filter(el =>
+      el.dataset.remoteRef.split("|")[0].trim() === raw)[index];
+    if (!target) { message("笔记中未找到引用"); return; }
+    target.scrollIntoView({ block: "center", behavior: "instant" });
+    target.animate([{backgroundColor:"var(--wash)", outline:"2px solid var(--emphasis)"},
+      {backgroundColor:"transparent", outline:"2px solid transparent"}], {duration:1800});
+  }
   function reveal(id) {
     if (!ready) { targetId = id; return; }
+    stopAlign();
     if (sourceMode) switcher.click();
     const el = rich.querySelector('.ed-hl[data-comment-id="' + CSS.escape(id) + '"]');
     if (!el) { message("笔记中未找到原文"); return; }
@@ -347,15 +499,21 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
                   { boxShadow: "0 0 0 0 transparent" }], { duration: 900, easing: "ease-out" });
     }
   }
-  async function open() {
+  let focusOnOpen, focusOnReturn;
+  async function open({ focus = true, resumeEditing = false } = {}) {
+    focusOnReturn = resumeEditing;
+    focusOnOpen = focus;
+    refs.loadLibrary();
     if (loading) return;
-    if (ready) { fit(); focusEditor(); return; }
+    if (ready) { fit(); if (focus) focusEditor(); return; }
     loading = true;
     download.disabled = switcher.disabled = true;
     message("正在读取…");
-    const draft = readDraft();
+    const draft = readDraft(draftKey);
     try {
-      base = await readBase(post);
+      const note = await readBase(post);
+      if (signal.aborted) return;
+      base = note.markdown;
       markdown = draft?.markdown ?? base;
       try {
         initEditor();
@@ -372,19 +530,65 @@ window.mountEditorialNotes = function ({ panel, post, filename, close, annotatio
         else flush();
       } else if (post) cache();
       fit();
-      if (!panel.hidden) focusEditor();
+      const restored = restoreView(note.position);
+      lastView = viewSnapshot();
+      if (!panel.hidden && (focusOnOpen || (restored && focusOnReturn))) focusEditor();
+      if (backlink) {
+        const { raw, index } = backlink;
+        backlink = null;
+        requestAnimationFrame(() => revealReference(raw, index));
+      }
       if (targetId) { const id = targetId; targetId = null; requestAnimationFrame(() => reveal(id)); }
     } catch {
+      if (signal.aborted) return;
       message("读取失败，请重试", true);
       if (draft) { markdown = draft.markdown; download.disabled = false; }
     } finally { loading = false; }
   }
-  window.addEventListener("pagehide", flush);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+  window.addEventListener("pagehide", () => { rememberView(); flush(); }, { signal });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { rememberView(); flush(); }
+  }, { signal });
   return {
-    open, flush, reveal,
+    open, flush, rememberView, reveal, revealReference, refreshLibrary: refs.loadLibrary, syncSize,
+    navigationError() {
+      if (conflict || status.classList.contains("en-error")) return;
+      message(navigationFailure);
+    },
+    pinView() {
+      stopAlign();
+      const area = sourceMode ? source : body;
+      const top = area.scrollTop;
+      const width = area.clientWidth;
+      const origin = area.getBoundingClientRect().top;
+      const block = !sourceMode && [...editor.view.dom.children].find(el => el.getBoundingClientRect().bottom > origin);
+      const offset = block && block.getBoundingClientRect().top - origin;
+      return () => {
+        if (block && block.isConnected && width !== area.clientWidth) {
+          area.scrollTop += block.getBoundingClientRect().top - area.getBoundingClientRect().top - offset;
+        } else area.scrollTop = top;
+      };
+    },
+    // Keep ProseMirror, its history, selection and scroll container in the document.
+    attach(host, entries) {
+      ({ owner, post, annotations, pick, goHome, fullscreen, selectNote, navigateArticle, close } = host);
+      bindTools();
+      if (status.textContent === navigationFailure) message(base ? "已保存" : "自动保存已开启");
+      refs.attach(host, entries);
+      marks.refresh(editor);
+      fit();
+    },
+    destroy(saveView = true) {
+      if (saveView) rememberView();
+      clearTimeout(viewTimer);
+      stopAlign();
+      lifecycle.abort();
+      observer.disconnect();
+      clearTimeout(timer);
+      editor?.destroy();
+    },
     getMarkdown: () => ready ? markdown : undefined,
-    capture: () => !sourceMode && editor && marks.capture(editor),
+    capture: () => !owner && !sourceMode && editor && marks.capture(editor),
     refreshThread(id) { refs.refreshThread(id); marks.refresh(editor); }
   };
 };

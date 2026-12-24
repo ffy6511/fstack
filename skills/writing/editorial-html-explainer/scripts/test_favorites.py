@@ -39,13 +39,13 @@ class FavoritesTest(unittest.TestCase):
     def test_independent_labels_and_favorites(self):
         a, b = self.a, self.b
         self.assertNotEqual(self.items()[True]["url"], self.items()[False]["url"])
-        server.update_article(a, dict(action="label", alias="读书", tags=["#ML", "ml"]))
+        server.update_article(a, dict(action="label", alias="读书", category="ML"))
         server.register(a, a.read_bytes())
         self.write(b, "tags", tags=["实验"])
         self.write(b, "reply", reply=dict(id="r", text="草稿", author="me", at=self.at))
         self.write(b, "editReply", replyId="r", before="草稿", text="完成")
         items = self.items()
-        self.assertEqual((items[True]["title"], items[True]["tags"]), ("读书", ["ML"]))
+        self.assertEqual((items[True]["title"], items[True]["category"]), ("读书", "ML"))
         self.assertEqual(items[False]["favorites"][0]["replies"][0]["text"], "完成")
         self.assertEqual(items[True]["favorites"][0]["replies"], [])
         self.write(b, "favorite", favoritedAt=None)
@@ -55,6 +55,49 @@ class FavoritesTest(unittest.TestCase):
         self.assertEqual(thread["replies"][0]["text"], "完成")
         self.assertEqual(thread["color"], "yellow")
         self.assertEqual(b.with_suffix(".notes.md").read_text(), "保留正文")
+
+    def test_read_state_independent_of_position_and_category(self):
+        position = dict(section="first", block=1, progress=.3, line=.5, fraction=.8)
+        server.position_request(self.a, position)
+        self.assertFalse(self.items()[True]["read"])
+        for value in (True, True, False):
+            server.update_article(self.a, dict(action="reading", read=value))
+            server.update_article(self.a, dict(action="label", alias="新标题", category="调研"))
+            self.assertEqual(self.items()[True]["read"], value)
+            self.assertFalse(self.items()[False]["read"])
+            self.assertEqual(json.loads(server.position_request(self.a, {})), position)
+        with self.assertRaises(ValueError):
+            server.update_article(self.a, dict(action="reading", read="false"))
+
+    def test_category_is_single_and_independent_of_thread_tags(self):
+        self.write(self.a, "tags", tags=["研究", "操作"])
+        for category in ("调研", "blog", ""):
+            server.update_article(self.a, dict(action="label", alias="", category=category))
+            row = self.items()[True]
+            self.assertEqual(row["category"], category)
+            self.assertEqual(set(row["threadTags"]), {"研究", "操作"})
+        for invalid in (["调研", "blog"], "调研,blog", "调研，blog", "全部"):
+            with self.assertRaises(ValueError):
+                server.update_article(self.a, dict(action="label", alias="", category=invalid))
+        self.assertEqual(self.items()[True]["category"], "")
+
+    def test_notebook_index_uses_registry_keys_and_skips_code(self):
+        items = self.items()
+        self.assertEqual([items[i]["refKey"] for i in (True, False)], ["item", "item~2"])
+        note = self.a.with_suffix(".notes.md")
+        note.write_text("""[[#local]] [[@same]] [[item~2@same]]
+[[item~2#method|方法]] [[item~2]]
+`[[sample@id]]`
+```md
+[[sample#heading]]
+```
+""")
+        self.assertEqual(self.items()[True]["outgoing"], ["item~2@same", "item~2#method", "item~2"])
+        note.write_text("[[item~2@same]]")
+        self.assertEqual(self.items()[True]["outgoing"], ["item~2@same"])
+        server.update_article(self.a, {"action": "remove"})
+        self.assertEqual(self.items()[False]["refKey"], "item~2")
+        self.assertEqual(note.read_text(), "[[item~2@same]]")
 
     def test_delete_restore_and_remove(self):
         thread = self.items()[False]["favorites"][0]

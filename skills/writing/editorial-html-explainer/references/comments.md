@@ -6,17 +6,20 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) uses a 
 
 ## Reader Interaction (Quiet.md Parity)
 
+With no article text selected, `N` toggles **全文笔记**. With article text selected, `N` opens the inline comment composer and keeps the current panel in place. Use `T` to toggle **目录** and `H` to toggle **高亮与批注**. Opening the notebook with `N` keeps keyboard focus on the article. Click inside to start typing. These single-letter shortcuts stay inactive in input fields and editors.
+
 1. **划词评论 (Select to comment)**
-   - Selecting text inside `<main>` opens a toolbar with five overlapping color dots, **☆**, **复制** (`C`) and **评论** (`N`). Hover or focus the dots to expand them leftward. Touch screens show the expanded palette.
+   - Selecting text inside `<main>` opens a toolbar with five overlapping color dots, **☆**, **复制** (`C`), **注解** (`A`, article only) and **评论** (`N`). Hover or focus the dots to expand them leftward. Touch screens show the expanded palette.
    - Click a dot or press `1–5` for yellow, green, blue, pink or purple. Select the same passage again to change its color. Click its mark to jump to the sidebar and choose **添加批注** to start a discussion.
-   - Clicking `评论` or pressing `N` (or `⌘⌥M` / `Ctrl+Alt+M`) focuses a floating composer above the marked selection, or below it when space is tight. Press ⌘Enter or Ctrl+Enter to submit and release focus. Enter starts a paragraph and Shift+Enter inserts a line break. Escape cancels and removes the draft highlight. The active dock stays in place throughout.
+   - Clicking `评论` or pressing `N` on selected article text (also `⌘⌥M` / `Ctrl+Alt+M`) focuses a floating composer above the marked selection, or below it when space is tight. Press ⌘Enter or Ctrl+Enter to submit and release focus. Enter starts a paragraph and Shift+Enter inserts a line break. Escape cancels and removes the draft highlight. The active dock stays in place throughout.
+   - **注解** or `A` opens a short definition above the selected article text. Save with ⌘Enter or Ctrl+Enter and cancel with Esc. Hover or focus the dotted text to read it. Click the mark or its preview’s edit button to revise it in place. On touch, tap the mark to preview it. Confirm deletion inline. A tooltip can coexist with a highlight or discussion on the same words. Tooltips are included in **高亮与批注** exports and excluded from questions sent to the Agent.
    - Clicking `复制` or pressing `C` copies the selected text to the clipboard with instant confirmation.
    - Existing page-wide threads remain readable. Use **全文笔记** immediately to the right of **高亮与批注** for new document-wide notes. With no selection, `⌘⌥M` opens this notebook.
 2. **Inline Highlights & Bidirectional Jump**
    - Open threads highlight their anchored words in `<main>` with `<mark class="ed-hl" data-comment-id="…" data-status="open">`.
    - Solved threads keep a quiet dashed underline (`data-status="solved"`).
-   - Hover or focus a mark to preview the discussion or highlighted passage as plain text. The tooltip truncates at four lines with an ellipsis. Escape dismisses it.
-   - Clicking a `<mark>` opens the docked **高亮与批注** pane and focuses that thread; clicking a thread's quote jumps smoothly to `<mark>` and flashes it.
+   - Hover or focus a mark to read its inline annotation, discussion or highlighted text. Render annotations and replies with the drawer’s Markdown renderer and styles. Show a highlight without a comment as the literal passage. The preview fits short text and caps its height to the available space. Scroll inside it to read the full text and each reply in order. Use the pencil to edit a comment in place. In a discussion each reply has its own pencil. Keep the author and dock unchanged. Save with ⌘Enter or Ctrl+Enter. Escape cancels the edit or dismisses the preview.
+   - Clicking a regular highlight or comment opens the docked **高亮与批注** pane and focuses that thread; clicking a thread's quote jumps smoothly to `<mark>` and flashes it.
    - If the anchored text was later rewritten or deleted by an Agent, the thread stays intact and displays `原文已删除「…」`.
 3. **Thread Lifecycle**
    - Comments and replies use rich Markdown without a toolbar. Type Markdown or use formatting shortcuts while composing or editing in the drawer, popover or an embedded thread. Save Markdown in the existing reply text and render it on display. Keep headings in embedded comments out of the notebook outline.
@@ -34,7 +37,7 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) uses a 
 
 ## Saving modes
 
-**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). All articles share one loopback server on port `56171`. A single library secret and the resolved file path determine each private URL. Launching another article reuses the running service. Moving the file or replacing the registry changes its URL. Keep it local. The script checks the host, origin, and token on writes. The document’s only companion file is its Markdown notebook.
+**Local review URL (default).** Launch [the server](../scripts/serve_comments.py) as described in [SKILL.md](../SKILL.md#open-with-comment-autosave). All articles share one loopback server on port `56171`. A single library secret and the resolved file path determine each private URL. Launching another article reuses the running service. Moving the file or replacing the registry changes its URL. Keep the listener on loopback. The script checks the host, origin, and token on writes. The document’s only companion file is its Markdown notebook.
 
 - The page sends ordered edits to `POST /comments`. The server reads the latest HTML from disk, applies the edits by thread and reply ID, and replaces only the JSON inside `#editorial-comments-data`. This preserves external prose edits, Agent replies, Mermaid sources, and review decisions. Review cards keep their own [save workflow](review-mode.md).
 - Wait for **高亮与批注已写入原文件** before closing the page or handing off to an Agent. Pending changes use per-tab `sessionStorage` when available. On failure the drawer offers **重试保存**. The same tab retries on reload and every minute. If the server has stopped, leave the tab open and relaunch any article in the same library. Retry the pending saves in the original tab.
@@ -42,19 +45,48 @@ Every page built from [../assets/scaffold.html](../assets/scaffold.html) uses a 
 
 **Direct file access.** Opening the file directly with its linked assets or via an ordinary static host uses guarded `localStorage` and sends no comment requests. **保存到 HTML** builds a clean standalone document, removes temporary highlights, restores Mermaid sources, and updates the embedded JSON. The File System Access API prompts for a destination and reuses the handle in this tab. If unavailable, the page downloads an updated copy. The Agent needs the saved file or the copied Markdown.
 
+## Private access with Tailscale Serve
+
+Keep the standard preview running on `127.0.0.1:56171`. Check `tailscale status --json` for the connected Mac’s `Self.DNSName` (strip the final dot) and `User[Self.UserID].LoginName`. Check `tailscale serve status` for an existing HTTPS route before enabling access. Keep personal values outside the skill.
+
+1. With explicit authorization, save a private `tailscale.json` beside `library.sqlite3` (mode 0600) with fields `host` and `login` set to those exact values. Unconfigured libraries and disposable ports stay local.
+2. Run `tailscale serve --bg 56171`. Use [Serve](https://tailscale.com/docs/features/tailscale-serve) for private access only. Retain the exact host, Serve identity and same-origin POST checks. Leave Funnel disabled.
+3. Connect a device signed in with the same account to Tailscale. Open the printed HTTPS root in Safari for the shared library. The Mac must be awake with both services running. If an HTTP proxy intercepts the connection, route the exact Serve hostname directly. Check the root, all tabs, a chapter, a global note, the reading position and the original loopback URL. Use a disposable library for edit tests.
+4. To withdraw this dedicated route, run `tailscale serve --https=443 off` and remove the private configuration. Check Serve status afterwards.
+
+A phone starts with the bottom dock unless a layout has been saved. Tap an annotation to preview it, then choose **打开批注** for the full thread. The browser keeps layout preferences locally. The server shares reading positions, annotations and saved Markdown across devices.
+
 ## Local library and reading position
+
+**Bookmarks.** Use **书签** for external URLs. Pasting a public URL requests a title suggestion from the local service. Manual edits take priority. Articles and bookmarks share category suggestions and explicit reading states. Use **···** to edit titles and categories and the list status button to toggle 待读 / 已读. The local reader embeds the original site and keeps **打开原文** visible. Do not proxy third-party HTML into the trusted reader origin. A bookmark has its own Markdown path in the registry, distinct from global notes. Its file is created only on the first notebook open. Use the notebook picker to edit it beside another document. The external page has no local annotation store or article directory.
 
 The server registers trusted files by resolved path in `$XDG_DATA_HOME/editorial-html-explainer/library.sqlite3` (default `~/.local/share/editorial-html-explainer/library.sqlite3`). It stores title, path, last open time and reading position. No background directory scan runs. The library is shared across local preview sessions for this OS user. Treat review URLs as private access to the registered library.
 
-- Press **⌘P** or **Ctrl+P** for **文章 / 收藏**. In **文章**, use **···** to set a display name and tags. These stay in the registry. Removing an entry hides it and its favorites without changing either file. Launching or registering that file again restores the entry.
+- Press **⌘P** or **Ctrl+P** for **文章 / 笔记 / 收藏 / 图谱**. In **文章**, use **···** to set a display name and one category. Click a category to switch filters. Select 全部 to see all articles. Clear a category to return to 未分类. These stay in the registry. Removing an entry hides it and its favorites without changing either file. Launching or registering that file again restores the entry.
 - In the article or rich Markdown, select text and press **☆** to favorite a new yellow highlight or toggle an existing thread. The hover preview and thread cards offer the same star. Removing the star keeps the passage, color, tags and replies. Deleting a thread removes its favorite. Undo restores both.
-- **收藏** lists starred threads by most recent star. Filter by keywords, color or **#标签**. Multiple active tags must all match, using both article and thread tags. Click the passage or its source to jump, or ⌘/Ctrl-click to open another tab. Edit the original reply, color, status or tags directly on its card. The server scopes edits by document token and thread ID. Returning to an open article refreshes changed threads when no saves are pending.
+- **收藏** lists starred threads by most recent star. Filter by keywords, color or **#标签**. Multiple active tags must all match the starred thread. Article categories are independent. Click the passage or its source to jump, or ⌘/Ctrl-click to open another tab. Edit the original reply, color, status or tags directly on its card. The server scopes edits by document token and thread ID. Returning to an open article refreshes changed threads when no saves are pending.
 - Thread metadata lives in the embedded JSON. `favoritedAt` is an optional UTC timestamp. `tags` is an optional list of strings. Markdown selections use `anchor.source = "note"` with quote, offset and surrounding text. The [rich editor](../scripts/notes/annotations.js) renders them as decorations. The Markdown remains clean. Keep the HTML with its matching notebook for navigation.
 
 - **搜索文章** loads the current list via authenticated `POST /library`. Filter by title, filename or folder. Click to navigate in place, ⌘/Ctrl-click for another tab. Arrow keys select a result, Enter opens it and Escape closes search. Missing files are hidden. The browser never supplies a filesystem path to open. Standalone exports omit the temporary results and links.
 - `POST /position` reads or saves the current article's section, block and relative location. If the block disappears, the reader falls back to page progress. Direct chapter links open at the specified anchor. Standalone pages use browser storage keyed by pathname when available and omit the local library.
 
+## Global notes
+
+Use **搜索文章 → 笔记 → 新建笔记** to create an independent Markdown document. Leave the directory blank for the library's notes folder or specify an existing absolute directory. Select a note from an article to edit it in the current dock. Use ⌘/Ctrl-click for the independent page. The editor saves directly to that registered file. In either type of notebook, type `[[` to choose articles or global notes. Global notes accept whole-document links by key, such as `[[笔记:研究方向]]`. Use article keys for chapters and annotations. In **图谱**, diamonds represent global notes and circles represent articles.
+
+For Agent requests to organize a discussion across sources, use [Global research notes](agent-notes.md#global-research-notes).
+
+## Notebook switching
+
+From any article, use **切换笔记** in the notebook toolbar to search global notes and registered articles’ notebooks by name or path. Open the result in the existing editor pane, keeping the reading page in place. **返回当前文章笔记** goes directly to the host article’s own Markdown. **全屏显示** enlarges the editor. Use **退出全屏** or Esc to restore the previous layout.
+
+The preview service stores each notebook’s scroll position, caret or selection and editing mode in the registry’s SQLite table `note_positions`, keyed by the Markdown path. Opening the same note from another browser on this computer restores the view. The first open imports an older browser position if the database has none. Direct file and standalone copies use browser storage. The choice of which notebook is open stays local to each tab. With the notebook open, internal article navigation replaces the reading surface in place. The editor, selection, history and Markdown destination remain attached while the new page loads. Article scripts should bind to their own elements. Use window.editorialPage.listen for page-scoped window or document listeners. The return button now targets the newly displayed article. An explicit notebook or backlink destination opens that notebook.
+
+The selected document owns the Markdown file, download, draft key and relative references. Wait for writes before switching. A save conflict keeps the current editor and draft available. A global note uses qualified article references. Article export always uses the host’s own sidecar. For Agent edits, distinguish “当前文章的笔记” from the separately selected notebook and confirm its displayed name and registry path before writing.
+
 ## Full notes
+
+When a user asks an Agent to add a conversation or explanation to **全文笔记**, use [Append a conversation to full notes](agent-notes.md). This workflow preserves the existing Markdown and links to article sections and live threads.
 
 **全文笔记** opens a rich Markdown editor with one compact toolbar. Download and Close stay at the right end of the row. Format controls move into **更多** as the available width shrinks. Select text to format it, expand the overflow menu for more commands, or switch to Markdown source at the bottom. In the rich editor, click a web link to open it in a new tab. Drag across the text to select it. Images use URLs. The Markdown download button exports the current draft. Notes stay out of thread counts and Agent handoffs.
 
@@ -71,6 +103,12 @@ Type `[[` in the rich editor or Markdown source to see the two reference types. 
 - `[[#` searches the current article’s sections and subsections. The editor shows a title and saves its stable target, for example `[[#midtrain]]`. Clicking the title scrolls the article with the note pane open.
 - `[[@` searches passages and replies, including highlights without comments. The rich editor always embeds the thread. Source mode stores only `[[@thread-id]]`. Multiple references to the same thread share one record. Use **编辑** and **保存** to update an existing reply in either view, or add a reply, change the highlight color, or resolve and reopen a discussion. **定位原文** jumps to the passage.
 - Removing a reference leaves the original annotation intact. Deleting the thread in **高亮与批注** leaves a visible missing-reference message in notes. Undoing deletion restores the embed. For edits to existing replies, the server checks the previous text before applying `editReply` and preserves the reply ID, author and date.
+
+### Cross-article references and graph
+
+On the preview server, type `[[` in full notes and search registered articles by title or filename. Pick one to choose its chapters or annotations. Direct forms include `[[articleA#methods]]` and `[[articleA@c_123]]`. In an article notebook an empty article name keeps the reference local. In a global note always specify the source article. Use the article key returned by the registry for same-name files. Check the path in the picker. A remote edit belongs to the target article. Removing a reference keeps the target intact.
+
+Open **搜索文章 → 图谱** to inspect the direction of saved notebook references. Select a node to see incoming and outgoing links. Click an outgoing link to visit the target or a backlink to find the citation in the source notebook. Edges join distinct registered documents, including article-to-note, note-to-article and note-to-note references. The registry excludes hidden and missing files. Standalone exports leave remote content private.
 
 ## Canonical Embedded JSON Schema
 
@@ -113,10 +151,10 @@ All persisted comments live inside one `<script>` block near the bottom of `<bod
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique thread id (`c_…`) |
-| `status` | `"highlight"` for a color mark with empty `replies`, `"open"` after its first comment, or `"solved"` |
+| `status` | `"highlight"` for a color mark with empty `replies`, `"open"` after its first comment, `"solved"`, or `"tooltip"` for an article definition with exactly one editable reply |
 | `color` | Optional. Preserve `yellow`, `green`, `blue`, `pink` or `purple` across replies and status changes. |
 | `favoritedAt` | UTC timestamp for a starred thread. Absent for an ordinary highlight or discussion. |
-| `tags` | Optional array of thread tags. Article tags live in the registry. |
+| `tags` | Optional array of thread tags. The article category lives in the registry. |
 | `anchor.source` | `"note"` for a rich Markdown passage. Absent for article text. |
 | `anchor.offset` / `sectionTitle` | Optional note text offset and human-readable source heading. |
 | `anchor.type` | `"text"` (inline selection) or `"page"` (全文评论) |
@@ -128,6 +166,8 @@ All persisted comments live inside one `<script>` block near the bottom of `<bod
 ---
 
 ## Agent Workflow: `"阅读这个 html 中的评论并反馈"`
+
+If the requested destination is the notebook, follow [the append workflow](agent-notes.md) even when the source is a comment thread. Leave unrelated open comments alone.
 
 When the user asks you to read comments in an HTML explainer and respond (or address their annotations):
 

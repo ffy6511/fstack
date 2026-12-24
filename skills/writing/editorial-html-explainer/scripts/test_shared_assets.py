@@ -18,6 +18,7 @@ class SharedAssetsTest(unittest.TestCase):
         self.scaffold = (server.ASSETS / "scaffold.html").read_bytes()
 
     def test_scaffold_keeps_reader_code_out_of_documents(self):
+        self.assertNotIn(b"highlight.min.js", self.scaffold)
         self.assertNotRegex(self.scaffold, rb"<style\b|\sstyle=")
         for script in server.SCRIPT.finditer(self.scaffold):
             if not server.STORE_TYPE.search(script[1]):
@@ -25,6 +26,8 @@ class SharedAssetsTest(unittest.TestCase):
 
     def test_shared_reader_owns_public_controls(self):
         reader = (server.ASSETS / "editorial.js").read_bytes()
+        self.assertIn(b'<a class="product" href="#">', reader)
+        self.assertNotIn(b'class="brand"', reader)
         self.assertNotIn(b"editorial-nav", self.scaffold)
         self.assertNotIn(b"<nav", self.scaffold)
         self.assertIn(b'<div class="pe-reading" data-title="{{SHORT_TITLE}}">', self.scaffold)
@@ -59,6 +62,8 @@ class SharedAssetsTest(unittest.TestCase):
                     page = urlopen(base).read()
                     self.assertIn(b'src="assets/comments.js"', page)
                     prefix = base.rsplit("/", 1)[0] + "/assets/"
+                    (server.ASSETS / "highlight.min.js").write_bytes(b"optional")
+                    self.assertEqual(urlopen(prefix + "highlight.min.js").read(), b"optional")
                     for version in (b"first", b"next"):
                         (server.ASSETS / "comments.js").write_bytes(version)
                         self.assertEqual(urlopen(prefix + "comments.js").read(), version)

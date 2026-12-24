@@ -36,6 +36,22 @@ class PreviewTest(unittest.TestCase):
         return subprocess.run([sys.executable, preview.__file__, "--port", str(server.server_port), str(path)],
                               env={**os.environ, **env}, capture_output=True, text=True, timeout=4)
 
+    def test_inline_tooltip(self):
+        def write(action, **fields):
+            preview.write_edits(self.a, [dict(action=action, id="t", at="2026-12-22", **fields)])
+        reply = dict(id="r", author="User", at="2026-12-22", text="定义")
+        anchor = dict(type="text", quote="术语")
+        write("create", status="tooltip", anchor=anchor, reply=reply)
+        write("editReply", replyId="r", before="定义", text="新定义")
+        thread = preview.read_store(self.a.read_bytes())[1]["threads"][0]
+        self.assertEqual(thread["status"], "tooltip")
+        self.assertEqual(thread["replies"][0]["text"], "新定义")
+        with self.assertRaises(ValueError):
+            write("reply", reply=dict(reply, id="extra"))
+        write("delete")
+        write("restore", thread=thread, index=0)
+        self.assertEqual(preview.read_store(self.a.read_bytes())[1]["threads"], [thread])
+
     def test_reuse_and_restart(self):
         with self.start(self.a) as first:
             try:

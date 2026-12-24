@@ -1,4 +1,13 @@
-(function () {
+// A page owns its global listeners and observers. The notebook has a separate lifetime.
+window.mountEditorialReader = function () {
+  const lifecycle = new AbortController();
+  const { signal } = lifecycle;
+  function listen(target, type, handler, options) {
+    target.addEventListener(type, handler, { ...(options === true ? { capture: true } : options), signal });
+  }
+  function cleanup(release) { signal.addEventListener("abort", release, { once: true }); }
+  const reader = document.querySelector(".pe-reading");
+  window.editorialPage = { reader, listen, cleanup, signal, dispose: () => lifecycle.abort() };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const root = document.documentElement;
@@ -20,10 +29,10 @@
     return copy.textContent.replace(/\s+/g, " ").trim();
   }
 
-  function directoryLink(target, title, fallbackId, number) {
+  function directoryLink(target, title, fallbackId, number, scope) {
     if (!target.id) {
       let id = fallbackId;
-      for (let n = 2; document.getElementById(id); n++) id = fallbackId + "-" + n;
+      for (let n = 2; scope.getElementById(id); n++) id = fallbackId + "-" + n;
       target.id = id;
     }
     const link = document.createElement("a");
@@ -37,11 +46,11 @@
     return link;
   }
 
-  function buildDirectory(nav) {
-    return $$("main > section").map((section, i) => {
+  function buildDirectory(nav, scope = document) {
+    return $$("main > section", scope).map((section, i) => {
       const group = document.createElement("div");
       const title = outlineTitle(section) || "第 " + (i + 1) + " 节";
-      const link = directoryLink(section, title, "section-" + (i + 1), i + 1);
+      const link = directoryLink(section, title, "section-" + (i + 1), i + 1, scope);
       group.append(link);
       const sub = document.createElement("div");
       sub.className = "sub";
@@ -49,7 +58,7 @@
       for (const target of $$(":scope > article, :scope > h3", section)) {
         const caption = outlineTitle(target);
         if (!caption) continue;
-        const child = directoryLink(target, caption, section.id + "-sub-" + (children.length + 1));
+        const child = directoryLink(target, caption, section.id + "-sub-" + (children.length + 1), null, scope);
         sub.append(child);
         children.push({ target, link: child });
       }
@@ -59,9 +68,19 @@
     });
   }
 
+  window.editorialSections = html => {
+    const source = document.createElement("template");
+    source.innerHTML = html;
+    const nav = document.createElement("nav");
+    buildDirectory(nav, source.content);
+    return [...nav.querySelectorAll("a")].map(a => {
+      a.querySelector("em")?.remove();
+      return { id: a.getAttribute("href").slice(1), title: a.textContent };
+    });
+  };
+
   function mountReader() {
-    const source = $(".pe-reading");
-    source.insertAdjacentHTML("beforebegin", `
+    reader.insertAdjacentHTML("beforebegin", `
       <svg class="pe-symbols" data-editorial-ui width="0" height="0" aria-hidden="true">
         <defs>
           <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
@@ -73,12 +92,7 @@
 
       <header class="pe-topbar" data-editorial-ui>
         <div class="mast">
-          <a href="#sec-overview" class="brand">
-            <svg viewBox="0 0 32 30" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
-              <path d="M1 26 10 4M6 26 14 4M11 26 18 4M16 26 22 4 31 26M21 26l3-11 3 11"/>
-            </svg>Editorial
-          </a>
-          <span class="product"></span>
+          <a class="product" href="#"></a>
           <div class="tools">
             <div class="preset-group">
               <button type="button" class="icon" id="preset-toggle" title="配色预设" aria-label="配色预设" aria-expanded="false" aria-controls="preset-list">
@@ -150,17 +164,23 @@
 
       <div id="tooltip" data-editorial-ui role="tooltip" hidden></div>
     `);
-    $(".pe-topbar .product").textContent = source.dataset.title || document.title;
+    const title = $(".pe-topbar .product");
+    title.textContent = reader.dataset.title || document.title;
+    title.title = document.title || title.textContent;
   }
   mountReader();
   const nav = $("#directory nav");
   const sections = buildDirectory(nav);
   $("#directory .railhead span").textContent = sections.length + " 节";
-  if (sections.length) $(".pe-topbar .brand").hash = sections[0].target.id;
+  if (sections.length) $(".pe-topbar .product").hash = sections[0].target.id;
 
-  // Each review server uses a new port. Only display choices cross that boundary.
-  const localPreview = location.protocol === "http:" && location.hostname === "127.0.0.1" &&
-    /^\/editorial\/[a-f0-9]{48}\//.test(location.pathname);
+  // The authenticated library homepage shares its script's document scope.
+  const home = document.body.hasAttribute("data-library-home");
+  const path = home ? new URL(document.currentScript.src).pathname : location.pathname;
+  const preview = (location.protocol === "http:" && location.hostname === "127.0.0.1" ||
+    location.protocol === "https:" && location.hostname.endsWith(".ts.net")) &&
+    path.match(/^\/editorial\/([a-f0-9]{48})\//);
+  window.editorialPage.session = preview;
   const PRESETS = new Set(["minimal", "claude", "nature"]);
   const ratio = value => /^0\.\d+$/.test(value) && Number(value) > 0 && Number(value) < 1;
   const choices = new Map([
@@ -180,7 +200,7 @@
     get(key) {
       const valid = choices.get(key);
       if (!valid) return null;
-      if (localPreview) {
+      if (preview) {
         try {
           const entry = document.cookie.split(/;\s*/).find(item => item.startsWith(key + "="));
           const value = entry?.slice(key.length + 1);
@@ -190,7 +210,7 @@
       try {
         const value = localStorage.getItem(key);
         if (valid(value)) {
-          if (localPreview) shareChoice(key, value);
+          if (preview) shareChoice(key, value);
           return value;
         }
       } catch (_) {}
@@ -198,13 +218,13 @@
     },
     set(key, value) {
       if (!choices.get(key)?.(value)) return;
-      if (localPreview) shareChoice(key, value);
+      if (preview) shareChoice(key, value);
       try { localStorage.setItem(key, value); } catch (_) {}
     },
     onRefresh(refresh) {
-      window.addEventListener("pageshow", refresh);
-      window.addEventListener("focus", refresh);
-      document.addEventListener("visibilitychange", () => {
+      listen(window, "pageshow", refresh);
+      listen(window, "focus", refresh);
+      listen(document, "visibilitychange", () => {
         if (!document.hidden) refresh();
       });
     }
@@ -251,20 +271,66 @@
     const refresh = () => apply(Number(prefs.get(key)) || initial);
     refresh();
     prefs.onRefresh(refresh);
-    window.addEventListener("storage", e => { if (e.key === key) refresh(); });
+    listen(window, "storage", e => { if (e.key === key) refresh(); });
   }
   mountSizeControl("prose", "正文字号", 14, 24, parseFloat(getComputedStyle($("main")).fontSize));
   mountSizeControl("caption", "辅助说明字号", 12, 20, parseFloat(getComputedStyle(root).getPropertyValue("--ed-caption-size")));
 
-  // 1. Highlight.js (ordinary code blocks only; never touch pre.mermaid or .text-diff)
-  function highlightCode() {
-    $$("pre code[class*='language-']").forEach((el) => {
-      if (!el.closest(".text-diff, .mermaid")) window.hljs?.highlightElement(el);
-    });
+  const faceKey = "ed-emphasis-face-v1";
+  choices.set(faceKey, value => value === "kai" || value === "song");
+  const faceRow = document.createElement("div");
+  faceRow.className = "setting-row";
+  faceRow.setAttribute("role", "group");
+  faceRow.setAttribute("aria-label", "中文斜体");
+  faceRow.innerHTML = `<span>中文斜体</span>
+    <div class="setting-choices">
+      <button type="button" data-emphasis-choice="kai">楷体</button>
+      <button type="button" data-emphasis-choice="song">宋体</button>
+    </div>`;
+  $("#settings-list").append(faceRow);
+  const faceButtons = $$("button", faceRow);
+  function refreshFace() {
+    const face = prefs.get(faceKey) || "kai";
+    if (face === root.dataset.emphasisFace) return;
+    const restore = window.EditorialComments?.pinReadingPosition();
+    root.dataset.emphasisFace = face;
+    faceButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.emphasisChoice === face)));
+    restore?.();
   }
-  if (document.readyState === "complete") highlightCode();
-  else if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", highlightCode, { once: true });
-  else window.addEventListener("load", highlightCode, { once: true });
+  faceButtons.forEach(button => button.addEventListener("click", () => {
+    prefs.set(faceKey, button.dataset.emphasisChoice);
+    refreshFace();
+  }));
+  refreshFace();
+  prefs.onRefresh(refreshFace);
+  listen(window, "storage", e => { if (e.key === faceKey) refreshFace(); });
+
+  // The reader runs after the article. Share copies already include the grammar bundle.
+  const codeBlocks = $$("main pre code[class*='language-']").filter(el =>
+    !el.closest(".text-diff, .mermaid") && !el.hasAttribute("data-highlighted"));
+  function highlightCode() {
+    let restoreMarks = false;
+    for (const el of codeBlocks) {
+      const language = el.className.match(/(?:^|\s)language-([\w-]+)/)?.[1];
+      if (!language || !window.hljs.getLanguage(language)) continue;
+      // A late script load may find the saved annotations already wrapped.
+      if (el.querySelector("mark.ed-hl, mark.ed-hl-draft")) restoreMarks = true;
+      el.innerHTML = window.hljs.highlight(el.textContent, { language, ignoreIllegals: true }).value;
+      el.dataset.edSyntax = language;
+    }
+    if (restoreMarks) document.dispatchEvent(new Event("editorial:syntax-ready"));
+  }
+  if (codeBlocks.length) {
+    if (window.hljs) highlightCode();
+    else if (document.currentScript?.src || preview) {
+      const lib = document.createElement("script");
+      lib.src = new URL("highlight.min.js", document.currentScript?.src || new URL("assets/", location.href)).href;
+      lib.dataset.editorialUi = "";
+      lib.dataset.edHighlighter = "";
+      lib.onload = () => { if (!signal.aborted) highlightCode(); };
+      document.head.append(lib);
+    }
+  }
 
   // 2. Theme + 3 Presets (minimal / claude / nature) + Agentero host sync
   function syncActiveEqColor() {
@@ -309,7 +375,7 @@
     if (preset && preset !== root.dataset.preset) applyPreset(preset, false);
     if (mode && mode !== root.dataset.theme) applyTheme(mode, false);
   });
-  mediaDark.addEventListener("change", (e) => {
+  listen(mediaDark, "change", (e) => {
     if (!hostSynced && !prefs.get("ed-theme-v1")) applyTheme(e.matches ? "dark" : "light", false);
   });
   $$("[data-theme-mode]").forEach((btn) => {
@@ -330,9 +396,9 @@
     }
     toggle.addEventListener("click", () => show(list.hidden));
     const dismiss = (e) => { if (!group.contains(e.target)) show(false); };
-    document.addEventListener("click", dismiss);
-    document.addEventListener("focusin", dismiss);
-    document.addEventListener("keydown", (e) => {
+    listen(document, "click", dismiss);
+    listen(document, "focusin", dismiss);
+    listen(document, "keydown", (e) => {
       if (e.key === "Escape" && !list.hidden) {
         e.preventDefault();
         close();
@@ -350,7 +416,7 @@
   });
 
   // Agentero host bridge (when opened inside Agentero's sandboxed HTML preview)
-  window.addEventListener("message", (e) => {
+  listen(window, "message", (e) => {
     if (e.source !== window.parent || !e.data || e.data.type !== "agentero:theme") return;
     hostSynced = true;
     if (e.data.theme === "dark" || e.data.theme === "light") applyTheme(e.data.theme, false);
@@ -373,15 +439,118 @@
     window.parent.postMessage({ type: "agentero:theme-request" }, "*");
   }
 
-  // 3. Figure previews
-  $$("dialog").forEach((d) => {
-    const closeBtn = $(".dismiss", d);
-    if (closeBtn) closeBtn.addEventListener("click", () => d.close());
-    d.addEventListener("click", (e) => {
-      const r = d.getBoundingClientRect();
-      if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
-        d.close();
+  // 3. Native dialogs keep keyboard focus and scrolling inside the active surface.
+  function bindDismiss(dialog, close) {
+    $(".dismiss", dialog)?.addEventListener("click", close);
+    dialog.addEventListener("click", event => {
+      if (event.target !== dialog) return;
+      const r = dialog.getBoundingClientRect();
+      if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) close();
+    });
+  }
+  $$("dialog").forEach(dialog => bindDismiss(dialog, () => dialog.close()));
+
+  window.editorialModal = function (dialog) {
+    dialog.classList.add("pe-modal");
+    function show() {
+      if (dialog.open) return;
+      dialog.showModal();
+      void dialog.offsetHeight;
+      dialog.classList.add("is-visible");
+    }
+    async function close() {
+      if (!dialog.classList.contains("is-visible")) return;
+      dialog.classList.remove("is-visible");
+      // Keep the dialog in the top layer until the reverse transition finishes.
+      await Promise.allSettled(dialog.getAnimations().map(animation => animation.finished));
+      dialog.close();
+    }
+    bindDismiss(dialog, close);
+    dialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      close();
+    });
+    return { show, close };
+  };
+
+  // Both the affordance and activation use the rendered height in the article column.
+  function updateCallout(body) {
+    const details = body.parentElement;
+    if (!details?.matches("details.pe-details")) return;
+    const summary = $(":scope > summary", details);
+    const lineHeight = parseFloat(getComputedStyle(body).lineHeight);
+    const useDialog = body.offsetHeight > Math.ceil(4 * lineHeight);
+    if (useDialog) summary.setAttribute("aria-haspopup", "dialog");
+    else summary.removeAttribute("aria-haspopup");
+    return useDialog;
+  }
+  const calloutSizes = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      if (!target.parentElement?.open) updateCallout(target);
+    }
+  });
+  $$("main details.pe-details").forEach(details => {
+    const trigger = $(":scope > summary", details);
+    if (!trigger) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "pe-detail-modal";
+    const title = trigger.textContent.trim();
+    dialog.setAttribute("aria-label", title);
+    dialog.innerHTML = `<div class="pe-detail-header" data-editorial-ui>
+      <button type="button" class="icon dismiss" aria-label="关闭" autofocus><svg class="ico"><use href="#close"/></svg></button>
+    </div>`;
+    // Avoid a second copy of the question in the article's text index.
+    dialog.firstElementChild.dataset.title = title;
+    const modal = window.editorialModal(dialog);
+    const body = document.createElement("div");
+    body.className = "pe-detail-body";
+    body.append(...Array.from(details.childNodes).filter(node => node !== trigger));
+    details.open = false;
+    details.append(body, dialog);
+    calloutSizes.observe(body);
+    let mode = "";
+    function show() {
+      // A queued details toggle can arrive between dialog.close() and its close event.
+      if (mode) return;
+      details.open = true;
+      if (!updateCallout(body)) {
+        mode = "inline";
+        return;
       }
+      mode = "modal";
+      dialog.append(body);
+      body.tabIndex = 0;
+      modal.show();
+      body.scrollTop = 0;
+      dialog.dispatchEvent(new Event("editorial-callout", { bubbles: true }));
+    }
+    trigger.addEventListener("click", event => {
+      if (event.defaultPrevented || event.target.closest("a,button,mark.ed-hl")) return;
+      event.preventDefault();
+      if (mode === "inline") {
+        details.open = false;
+        mode = "";
+        updateCallout(body);
+      } else show();
+    });
+    // Support programmatic reveals, including links to annotations.
+    details.addEventListener("toggle", () => {
+      if (details.open) show();
+      else if (mode === "inline") mode = "";
+      else if (dialog.open) modal.close();
+    });
+    dialog.addEventListener("close", () => {
+      details.open = false;
+      body.removeAttribute("tabindex");
+      details.insertBefore(body, dialog);
+      mode = "";
+      updateCallout(body);
+      dialog.dispatchEvent(new Event("editorial-callout", { bubbles: true }));
+    });
+    dialog.addEventListener("click", event => {
+      const link = event.target.closest('a[href^="#"]');
+      if (!link || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+      if (!dialog.contains(document.getElementById(link.hash.slice(1)))) modal.close();
     });
   });
 
@@ -396,13 +565,15 @@
       nav.scrollTop += row.top - box.top - (box.height - row.height) / 2;
     }
   }
-  new ResizeObserver(revealEntry).observe(nav);
+  const railSize = new ResizeObserver(revealEntry);
+  railSize.observe(nav);
+  cleanup(() => railSize.disconnect());
   function track() {
-    const maxScroll = Math.max(1, root.scrollHeight - innerHeight);
-    progress.style.transform = "scaleX(" + Math.min(1, Math.max(0, scrollY / maxScroll)) + ")";
+    const maxScroll = Math.max(1, reader.scrollHeight - reader.clientHeight);
+    progress.style.transform = "scaleX(" + Math.min(1, Math.max(0, reader.scrollTop / maxScroll)) + ")";
     if (!sections.length) return;
-    const marker = Math.min(190, innerHeight * 0.3);
-    const atEnd = scrollY >= maxScroll - 3 && maxScroll > 1;
+    const marker = Math.min(190, reader.getBoundingClientRect().top + reader.clientHeight * 0.3);
+    const atEnd = reader.scrollTop >= maxScroll - 3 && maxScroll > 1;
     const inView = entry => atEnd || entry.target.getBoundingClientRect().top < marker;
     const section = sections.findLast(inView) || sections[0];
     const child = section.children.findLast(inView);
@@ -417,9 +588,21 @@
     child?.link.setAttribute("aria-current", "location");
     revealEntry();
   }
-  addEventListener("scroll", track, { passive: true });
-  addEventListener("resize", track);
-  new ResizeObserver(track).observe($("main"));
+  // Route native page keys to the reading pane only when nothing else owns focus.
+  listen(document, "keydown", e => {
+    if (e.target !== document.body || e.defaultPrevented || e.isComposing || !reader.isConnected ||
+        document.body.matches(".ed-notes-full,[data-bookmark]")) return;
+    if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(e.key)) {
+      reader.tabIndex = -1;
+      reader.focus({ preventScroll: true });
+    }
+  });
+  listen(reader, "scroll", track, { passive: true });
+  listen(window, "resize", track);
+  const articleSize = new ResizeObserver(track);
+  articleSize.observe(reader);
+  articleSize.observe($("main"));
+  cleanup(() => { articleSize.disconnect(); calloutSizes.disconnect(); });
   track();
 
   // 5. Scroll-reveal & stroke-ink helpers
@@ -447,7 +630,97 @@
         if (entries.some((entry) => entry.isIntersecting)) { playReveal(el); ob.disconnect(); }
       }, { threshold: 0.18 });
       ob.observe(el);
+      cleanup(() => ob.disconnect());
     }
+  });
+
+  // A single simulated clock drives each output. Display chunks can span several tokens.
+  $$("figure[data-pe-token-race]").forEach(figure => {
+    const rate = Number(figure.dataset.rate);
+    const slow = Number(figure.dataset.slowdown || 1);
+    const head = $(".head", figure);
+    const lanes = $$(".pe-streams > [data-tokens]", figure);
+    const positive = n => Number.isFinite(n) && n > 0;
+    if (!head || !positive(rate) || !positive(slow) || !lanes.length ||
+        lanes.some(el => !Number.isSafeInteger(+el.dataset.tokens) || +el.dataset.tokens < 1 || !$("code > *", el))) return;
+
+    const zh = root.lang.startsWith("zh");
+    function ui(tag, name) {
+      const el = document.createElement(tag);
+      el.className = name;
+      el.setAttribute("data-editorial-ui", "");
+      return el;
+    }
+    const controls = ui("div", "pe-race-tools");
+    const replay = ui("button", "replay");
+    replay.type = "button";
+    replay.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#refresh"/></svg>' + (zh ? "重播" : "Replay");
+    controls.append(rate.toLocaleString("en-US") + " token/s" +
+      (slow === 1 ? "" : zh ? " · 放慢 " + slow + " 倍" : " · " + slow + "× slower"), replay);
+    head.append(controls);
+
+    const streams = lanes.map(lane => {
+      const total = Number(lane.dataset.tokens);
+      const duration = 1000 * total / rate;
+      const chunks = $$("code > *", lane);
+      const cursor = ui("i", "pe-stream-cursor");
+      const count = ui("span", "pe-stream-count");
+      const foot = ui("div", "pe-stream-foot");
+      foot.innerHTML = '<div><i></i></div><span></span><span></span>';
+      const fill = $("i", foot), [status, time] = $$("span", foot);
+      lane.append(count, foot);
+      let last = -1;
+      function render(ms) {
+        if (ms >= duration && last === chunks.length) return;
+        const elapsed = Math.min(ms, duration);
+        const fraction = elapsed / duration;
+        const next = Math.floor(fraction * chunks.length);
+        if (last !== next) {
+          // Moving a removable cursor keeps the full, selectable source intact on save.
+          if (next === chunks.length) cursor.remove();
+          else chunks[next].before(cursor);
+          last = next;
+        }
+        const done = elapsed === duration;
+        const tokens = done ? total : Math.min(total - 1, Math.round(elapsed * rate / 1000));
+        const label = tokens + " / " + total + " tok";
+        if (count.textContent !== label) count.textContent = label;
+        fill.style.transform = "scaleX(" + fraction + ")";
+        time.textContent = elapsed.toFixed(1) + " ms";
+        foot.classList.toggle("is-done", done);
+        const state = done ? (zh ? "已完成" : "Done") : (zh ? "解码中" : "Decoding");
+        if (status.textContent !== state) status.textContent = state;
+      }
+      return { duration, render };
+    });
+    const end = Math.max(...streams.map(s => s.duration));
+    let frame;
+    cleanup(() => cancelAnimationFrame(frame));
+    function play() {
+      cancelAnimationFrame(frame);
+      const start = performance.now();
+      function tick(now) {
+        const ms = reduced.matches ? end : Math.max(0, now - start) / slow;
+        streams.forEach(s => s.render(ms));
+        if (ms < end) frame = requestAnimationFrame(tick);
+      }
+      tick(start);
+    }
+    replay.addEventListener("click", play);
+    function syncMotion() {
+      replay.hidden = reduced.matches;
+      if (reduced.matches) play();
+    }
+    listen(reduced, "change", syncMotion);
+    syncMotion();
+    if ("IntersectionObserver" in window) {
+      if (!reduced.matches) streams.forEach(s => s.render(0));
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting && !reduced.matches) play();
+      }, { rootMargin: "0px 0px -100px 0px" });
+      observer.observe(figure);
+      cleanup(() => observer.disconnect());
+    } else play();
   });
 
   // 6. Steppers, Equation Inspectors, Tabs
@@ -536,6 +809,7 @@
       function show() {
         hideTip();
         b.setAttribute("aria-expanded", "true");
+        (b.closest(".pe-detail-modal") || document.body).append(tip);
         tip.hidden = false;
         tip.textContent = b.getAttribute("data-tip") || "";
         const r = b.getBoundingClientRect();
@@ -549,8 +823,8 @@
       b.addEventListener("blur", hideTip);
       b.setAttribute("aria-describedby", "tooltip");
     });
-    addEventListener("scroll", () => { if (!tip.hidden) hideTip(); }, { passive: true });
-    addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+    listen(reader, "scroll", () => { if (!tip.hidden) hideTip(); }, { passive: true });
+    listen(window, "keydown", (e) => { if (e.key === "Escape") hideTip(); });
   }
 
   $$("[data-pe-copy]").forEach((btn) => {
@@ -592,7 +866,7 @@
     let scale = 1, lastFocus = null, lb, card, pct, btnOut, btnIn, btnReset;
     function setScale(next) {
       scale = Math.min(MAX, Math.max(MIN, next));
-      card.style.width = `${100 * scale}%`;
+      card.style.setProperty("--diagram-zoom", scale);
       pct.textContent = `${Math.round(scale * 100)}%`;
       btnOut.disabled = scale <= MIN;
       btnIn.disabled = scale >= MAX;
@@ -604,9 +878,13 @@
       setScale(1);
       lastFocus?.focus();
     }
-    function open(svgHtml) {
+    function open(svg) {
       lastFocus = document.activeElement;
-      card.innerHTML = svgHtml;
+      const drawing = svg.cloneNode(true);
+      drawing.style.removeProperty("max-width");
+      const box = svg.viewBox.baseVal.width ? svg.viewBox.baseVal : svg.getBoundingClientRect();
+      card.style.setProperty("--diagram-ratio", box.width / box.height);
+      card.replaceChildren(drawing);
       setScale(1);
       lb.classList.add("is-open");
       document.body.style.overflow = "hidden";
@@ -626,13 +904,13 @@
             <button type="button" class="diagram-lb-btn" data-zoom-in aria-label="放大" title="放大">${I.plus}</button>
             <button type="button" class="diagram-lb-btn" data-reset aria-label="重置缩放" title="重置缩放">${I.reset}</button>
           </div>
+          <span class="diagram-lb-hint">滚动查看 · Esc 关闭 · +/- 缩放</span>
           <button type="button" class="diagram-lb-btn" data-close aria-label="关闭" title="关闭">${I.x}</button>
         </div>
         <div class="diagram-lb-stage" data-stage>
           <div class="diagram-lb-pad" data-stage>
             <div class="diagram-lb-card" data-card></div>
           </div>
-          <div class="diagram-lb-hint">滚动查看 · Esc 关闭 · +/- 缩放</div>
         </div>`;
       document.body.appendChild(lb);
       card = lb.querySelector("[data-card]");
@@ -647,7 +925,7 @@
       lb.querySelectorAll("[data-stage]").forEach((el) => {
         el.addEventListener("click", (e) => { if (e.target === el) close(); });
       });
-      window.addEventListener("keydown", (e) => {
+      listen(window, "keydown", (e) => {
         if (!lb.classList.contains("is-open")) return;
         if (e.key === "Escape") { e.preventDefault(); close(); }
         else if (e.key === "+" || e.key === "=") { e.preventDefault(); setScale(scale + STEP); }
@@ -665,7 +943,7 @@
         node.dataset.zoomBound = "1";
         const show = () => {
           const svg = node.querySelector("svg");
-          if (svg) open(svg.outerHTML);
+          if (svg) open(svg);
         };
         node.addEventListener("click", show);
         node.addEventListener("keydown", (e) => {
@@ -686,13 +964,13 @@
     } else {
       try {
         const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
-        if (theme !== root.dataset.theme) return;
+        if (signal.aborted || theme !== root.dataset.theme) return;
         mermaid.initialize({
           startOnLoad: false, theme: theme === "dark" ? "dark" : "neutral",
           securityLevel: "loose", flowchart: { curve: "basis", padding: 12 }
         });
         for (const el of diagrams) {
-          if (theme !== root.dataset.theme) return;
+          if (signal.aborted || theme !== root.dataset.theme) return;
           el.dataset.mermaidSrc ||= el.textContent;
           el.removeAttribute("data-processed");
           el.textContent = el.dataset.mermaidSrc;
@@ -701,9 +979,10 @@
         }
       } catch (err) { console.error("Mermaid initialization failed", err); }
     }
-    window.__bindMermaidLightbox();
+    if (!signal.aborted) window.__bindMermaidLightbox();
   }
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", renderDiagrams, { once: true });
+    listen(document, "DOMContentLoaded", renderDiagrams, { once: true });
   } else renderDiagrams();
-})();
+};
+window.mountEditorialReader();

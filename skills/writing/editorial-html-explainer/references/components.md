@@ -150,6 +150,31 @@ Tones: default (`--emphasis`), `.is-teal` (`--teal`), `.is-amber` (`--gold`), `.
 </div>
 ```
 
+### Token Stream Comparison
+
+Use `figure[data-pe-token-race]` when two representations of the same operation finish at different times. The reader starts both outputs on entry, advances their cursors on one clock and freezes each counter and bar on completion. Replay restarts both. Reduced motion shows the complete outputs immediately.
+
+```html
+<figure data-pe-token-race data-rate="1000" data-slowdown="100">
+  <div class="head"><span><i class="fig">Fig. 2</i>Two ways to encode the same action</span></div>
+  <div class="pe-streams">
+    <div data-tokens="5">
+      <b>Named field</b>
+      <code><span>action</span><span>=</span><b>click</b><span> </span><b>7</b></code>
+    </div>
+    <div class="is-focus" data-tokens="3">
+      <b>Short form</b>
+      <code><b>click</b><span> </span><b>7</b></code>
+    </div>
+  </div>
+  <figcaption>Illustrative token counts at a fixed decode rate. Each bar shows its own completion fraction.</figcaption>
+</figure>
+```
+
+- Set `data-rate` in tokens per second and `data-slowdown` to the playback multiplier (default 1). A stream with 50 tokens at 1,000 tokens/s displays 50 ms and takes 5 seconds to play at 100× slowdown.
+- Supply a positive integer `data-tokens` per stream. Wrap every display chunk in a direct `span` or `b` child of `code`. Put spaces and line breaks inside those chunks and escape markup. Use `b` for meaningful values and `.is-focus` for the emphasized stream. The count determines duration, so a display chunk can group several tokens.
+- Check the short stream stops while its peer continues, replay during playback, then export mid-run and reopen. The output must contain the complete source and one working replay control. Keep the animation in the shared reader.
+
 ### Theme-Aware Animated SVG Schematic (`.pe-svg-card`)
 Wrap `<svg class="schema" viewBox="...">` inside `<figure data-pe-reveal>`; add `data-pe-ink` (or `data-pe-ink="300"` delay ms) to `<path>` elements for automatic scroll-in draw reveal and `.replay` button support.
 
@@ -208,10 +233,10 @@ Use `class="series"` + `data-pe-ink` on `<path>` curves and `class="lit"` on the
 
 ---
 
-## 5. Figures + Lightbox, Glossary Tooltip, Accordion, Critique & BibTeX
+## 5. Figures + Lightbox, Glossary Tooltip, Adaptive Callout, Critique & BibTeX
 
 - **Figure Showcase + Zoom** (`.pe-figure-card`): `<figure data-pe-figure>` with `<button type="button" class="pe-zoom-trigger" data-pe-zoom data-caption="…"><img …></button>`, optional `[data-pe-zoom-btn]`, and numbered `.notes` (`<p><i>1</i>…</p>`). Automatically opens `<dialog id="lightbox">`.
 - **Inline Glossary Term** (`.term.pe-term`): `<button type="button" class="term pe-term" aria-expanded="false" data-tip="解释文本">术语</button>`. Uses the shared `#tooltip`.
-- **Collapsible Deep Dive / FAQ** (`<details class="pe-details">`): `<details class="pe-details"><summary>展开查看细节</summary><p>…</p></details>`.
+- **Adaptive callout / FAQ** — use `<details class="pe-details"><summary>怎样验证这项假设？</summary><p>…</p></details>`. Leave out `open`. Each time the reader opens the callout it measures the laid-out body at the current width and font size. The trigger shows a plus for up to four lines of height, a minus when expanded inline and outward arrows for dialog content. The icon updates when width or typography changes. A second click collapses inline content. Longer explanations scroll below the question in a dialog with a fixed header. Search uses the same dimmed backdrop and transitions. The dialog fades in while moving up slightly. Esc, the close button and backdrop clicks reverse the motion and return to the passage. Keep static margin callouts visible inline.
 - **Strengths & Limitations** (`.pe-critique-grid`): wraps `.compare` with two hairline-divided columns.
 - **BibTeX Copy** (`.pe-bib-card`): `[data-pe-copy="#bib"]` copies `#bib` with sandbox-safe fallback.

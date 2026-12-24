@@ -8,6 +8,7 @@ Adopted from Agentero's `paper-html-explainer` design system + Agentero's `tweak
 - **Typographic contrast**:
   - `--serif`: `"Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif CJK SC", serif` — heavy display `<h1>` / `<h2>`, italic section indices (`h2 i`), `.pe-tldr p`, `.pe-kpi-grid strong`.
   - `--sans` is the body typeface. Use `--ed-prose-size` (default 17px) for prose and figure titles and `--ed-caption-size` (default 14px) for prefixes, secondary descriptions, captions, legends, column headings and sources. Keep Chinese descriptions in the same sans-serif family even inside `.label > code`. Allow wrapping at both sizes.
+  - `--emphasis-font` keeps Latin italics and uses Kai or Song faces for Chinese emphasis. Use local CJK faces with 108.33% glyph scaling for about 1–2px of extra size at 12–24px. Preserve the surrounding line height, weight and color throughout rich notes, annotations and hover previews. Latin italics keep the original font size. Scope compact monospaced numbers to the directory.
   - `--math`: `"Times New Roman", "Songti SC", serif` — offline book-style math and notation symbols.
   - `--mono`: `"Maple Mono CN", "Maple Mono", "Maple Mono NF", "SFMono-Regular", Menlo, Consolas, monospace` — code blocks, numeric indices and tabular metrics. Use the body font for descriptive badges and labels with Chinese units.
 - **OKLCH contrast-clamped accent**: Every theme derives `--brand-color`, `--emphasis`, and `--wash` from `--primary` (`min(l, .53)` in light mode, `max(l, .76)` in dark mode), ensuring accent links, italic numerals, and callouts stay legible across all 6 preset × mode combinations.
@@ -37,7 +38,7 @@ Set `data-title` on `.pe-reading`. The shared reader derives the directory from 
 
 ```
 header.pe-topbar (sticky, 62px)
-  brand | product title | article search | theme palette | contents | annotations | full notes | settings
+  article title | article search | theme palette | contents | annotations | full notes | settings
   #progress (2px reading bar)
 
 aside#directory.rail.pe-toc (left, initially hidden until the reader sets a preference)
@@ -48,9 +49,9 @@ aside#annotations.ed-drawer (mounted by comments.js)
 aside#notes.ed-drawer (editor loads on first open)
 ```
 
-- Keep the five reading controls visible at every width. On review URLs, prepend the **搜索文章** button to the tools. Collapse it to a magnifier on narrow screens. Show the title and path of each match, mark the current article and keep the list scrollable. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
+- Start the top bar with the article title. The title links to the opening section and truncates on narrow screens. Keep the five reading controls visible at every width. On review URLs, prepend the **搜索文章** button to the tools. Collapse it to a magnifier on narrow screens. Show the title and path of each match, mark the current article and keep the list scrollable. The palette opens a list of Minimal, Claude and Nature with a check on the current preset. It closes on selection, outside click or Escape.
 - Both the topbar and the left edge toggle `#directory`. Center the article in the space left by the editing dock. Keep the full section number on the first title baseline at every width. Wrap subsequent lines under the title text. Fit the outline in the existing left margin first. Shift the text only by the missing space and reduce its width only when needed. Keep the reading line in view. On narrow screens the left directory overlays the text and closes after navigation.
-- Keep a single settings list in the topbar. It includes **侧栏布局** (右侧 or 底部), **明暗主题** (浅色 or 深色), **正文字号**, **辅助说明字号** and **导出独立 HTML**. Change either size in 1px steps or click its value to reset that row. Both sizes follow the reader across articles and stay out of saved copies. Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
+- Keep a single settings list in the topbar. It includes **侧栏布局** (右侧 or 底部), **明暗主题** (浅色 or 深色), **正文字号**, **辅助说明字号**, **中文斜体** (楷体 or 宋体) and **导出独立 HTML**. Change either size in 1px steps or click its value to reset that row. Both sizes and the emphasis face follow the reader across articles and global notes and stay out of saved copies. Changes apply immediately. Dismiss the list on outside click or Escape. Drag the divider or focus it and press Left/Right or Up/Down to resize. Share the dock position, width ratio and separate height ratio across local previews. Preserve the reading anchor when applying changes from another tab.
 - Preserve the reading position when the dock moves or changes size. Keep the active line above the bottom divider. Anchor the selection or clicked mark first, then a character or figure near the upper third of the reading area. Respect page boundaries and explicit navigation.
 - Inline links inherit the surrounding font size, including inside `.margin` and `.meta`. Show the theme accent at rest. Underline body links, section jumps and footer links only on hover or keyboard focus. For cards, apply this treatment to the title and preserve contrast on filled backgrounds.
 - Container queries adapt the article and sidebar as the available width changes. The directory tracks the current section and article and expands the active section’s `.sub` links.
@@ -71,5 +72,6 @@ aside#notes.ed-drawer (editor loads on first open)
 ```
 
 - Always use real source snippets; escape `<` and `>` as `&lt;` and `&gt;`.
+- Label HTML snippets with `language-html` and encode literal ampersands before angle brackets. The shared reader loads the local Highlight.js common build on demand. Keep vendor scripts and token styling out of the article.
 - Highlight.js targets only `pre code[class*='language-']` outside `.text-diff` and `.mermaid`.
-- Inline `<code>` inherits `--mono` (`Maple Mono CN`).
+- Let the reader size code blocks at 2px below prose with a 14px minimum. Keep article-specific wrapping rules free of font overrides. Inline `<code>` keeps the surrounding size and uses `--mono` (`Maple Mono CN`).
