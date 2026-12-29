@@ -11,7 +11,7 @@ skills/
   obsidian/          vault 笔记、论文、学习单元、公开同步
   writing/           中文用词、文档、长文页面、代码讲解、口播视频
   blog/              正文、语法和配图
-  dev/               核对理解、issue、spec、worktree、提交、发版
+  dev/               核对理解、issue、worktree、提交、发版
 agents/
   obsidian/AGENTS.md vault 的目录、隐私、笔记格式
   dev/AGENTS.md      软件仓库里能复用的短说明

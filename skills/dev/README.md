@@ -9,7 +9,6 @@
 | [`as-far-as-i-know`](as-far-as-i-know/SKILL.md)           | 用户写下当前理解。agent 先给结论（共识 / 部分共识 / 未达成共识 / 证据不足），再给仓库、文档和代码里的依据。不顺着话附和。                                                                                                                    |
 | [`file-github-issue`](file-github-issue/SKILL.md)         | 把已经说定的问题和方案写成公开 GitHub issue。默认英文，只用仓库里已有的 label。后面的 agent 只读 issue 就能开工。                                                                                                                            |
 | [`as-the-field-knows`](as-the-field-knows/SKILL.md)       | 用户写下观点。agent 先查开源和业界的常见做法，再给结论（`主流对齐` / `部分对齐` / 偏离主流 / 领域分裂 / 证据不足）和搜索依据。默认不用 subagent。                                                                                            |
-| [`spec-driven-delivery`](spec-driven-delivery/SKILL.md)   | 短 Spec，带用户故事和验收。执行时按 Phase 提交，提交说明遵循 staged-commit-message。做到一半时默认不另开对抗审查；做完后默认用 subagent 查验收和代码质量，并改掉问题。                                                                       |
 | [`issue-worktree-pr`](issue-worktree-pr/SKILL.md)         | 从干净的 `main` 开工作树，交付一个 issue 或口头目标。分阶段提交，issue 任务的最后一个 commit 带 `Closes #N` 页脚，停在本地分支。用户明确说 push 或开 PR 时才做。手动 `/issue-worktree-pr`。                                                     |
 | [`nightly-hardening`](nightly-hardening/SKILL.md)         | 晚上从给定分支或当前分支开工作树，自己改一截。默认可做的 issue，或按 improve-codebase-architecture、trim-and-deepen 的启发做小范围硬化。分阶段提交，subagent 改质量，再开到源分支的 draft PR。默认直接动手；用户要先看大纲时才停。手动调用。 |
 | [`staged-commit-message`](staged-commit-message/SKILL.md) | 按 staged diff 和近期 commit 的写法写 Conventional Commit。默认一条。能拆开时，或用户要求时，拆多条，写入 `COMMIT.md`。只有用户明确说“提交”才 `git commit`。                                                                                 |
@@ -23,6 +22,6 @@
 | [`handoff`](handoff/SKILL.md)                             | 用户显式要求交接时，把进度、决策和下一步写成交接文档；不自动触发；默认写 OS 临时目录并按项目分目录，也能从文档恢复并重建任务。                                                                                                               |
 | [`zoom-levels`](zoom-levels/SKILL.md)                     | 用户点名「分层写」「要点式」时，回复先一段总述给结论，再按分点展开；每个分点首句是可独立阅读的总结句，最深两层。                                                                                                                             |
 | [`reframe`](reframe/SKILL.md)                             | 用户说不出自己要什么时，先给 8 到 12 个这行的专家术语（每个配真实项目的链接并逐条核实），再从 2 到 3 个解决过同构问题的邻域借词、说明类比在哪里断掉，最后用这些词重写用户的描述。只重写，不动手。上游是 [cursor/plugins](https://github.com/cursor/plugins) 的 `pstack`，pin `b7b93c3`。 |
-| [`sharpen`](sharpen/SKILL.md)                             | 用户能说清但要得不深时，先答四问：顶尖从业者会多做的一步、他们会从什么原始材料开始、用什么方法和工具、除你我之外什么能证明结果对；再按这些把提示词改深不改大，实验能定的选择让 agent 先做原型，品类偏好留给人。只重写，不动手。上游同上。 |
+| [`sharpen`](sharpen/SKILL.md)                             | 用户能说清但要得不深时，先答四问：顶尖从业者会多做的一步、他们会从什么原始材料开始、用什么方法和工具、除你我之外什么能证明结果对；再按这些把提示词改深不改大，实验能定的选择让 agent 先做原型，品类偏好留给人；涉及界面或交互等主观设计时，另让 agent 结尾列出未明说的默认选择及备选项菜单。只重写，不动手。上游同上。 |
 
 本机这份 `file-github-issue` 给 IDE 里的 agent。Grok Bot 上的同名 skill 在 [`bots/skills/file-github-issue`](../../bots/skills/file-github-issue/SKILL.md)，两份各自维护。
