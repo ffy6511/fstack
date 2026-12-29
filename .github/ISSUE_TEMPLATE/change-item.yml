@@ -21,7 +21,7 @@ body:
     id: path
     attributes:
       label: 项目路径
-      placeholder: skills/dev/spec-driven-delivery
+      placeholder: skills/dev/issue-worktree-pr
     validations:
       required: true
 
