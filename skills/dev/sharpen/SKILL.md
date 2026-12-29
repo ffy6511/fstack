@@ -25,3 +25,5 @@ Then rewrite my prompt to ask for exactly that.
 Keep the rewritten prompt strict on desired outcomes, raw materials, and external verification, but avoid over-specifying internal implementation parameters or mechanics when the model can derive them (avoid the "curse of knowledge" that blocks better solutions). For multi-step or open-ended builds, ask for an early inspectable slice or preview before full execution.
 
 Have the rewritten prompt ask the agent to prototype any choice an experiment can settle and recommend an option based on what it observed. Leave product or preference choices that no experiment can settle for me to make.
+
+Only when the task involves subjective design freedom (UI, visual layout, copy, or open-ended interaction defaults — skip for deterministic bug fixes, migrations, or strict contract work), have the rewritten prompt ask for a short end-of-run menu of unprompted taste/design defaults picked along the way, each paired with 1–2 concrete alternatives so the operator can swap them in one reply; treat it as an override menu, not proof of prior deliberation.
