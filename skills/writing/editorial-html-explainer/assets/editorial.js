@@ -68,9 +68,16 @@ window.mountEditorialReader = function () {
     });
   }
 
+  function openingHeading(scope) {
+    return $("main > section:first-of-type > h1, main > section:first-of-type > .pe-hero > h1, main > h1, main > .pe-hero > h1", scope);
+  }
+
   window.editorialSections = html => {
     const source = document.createElement("template");
     source.innerHTML = html;
+    const alias = $("title[data-library-alias]", source.content);
+    const heading = openingHeading(source.content);
+    if (alias && heading) heading.textContent = alias.textContent;
     const nav = document.createElement("nav");
     buildDirectory(nav, source.content);
     return [...nav.querySelectorAll("a")].map(a => {
@@ -164,9 +171,6 @@ window.mountEditorialReader = function () {
 
       <div id="tooltip" data-editorial-ui role="tooltip" hidden></div>
     `);
-    const title = $(".pe-topbar .product");
-    title.textContent = reader.dataset.title || document.title;
-    title.title = document.title || title.textContent;
   }
   mountReader();
   const nav = $("#directory nav");
@@ -181,6 +185,25 @@ window.mountEditorialReader = function () {
     location.protocol === "https:" && location.hostname.endsWith(".ts.net")) &&
     path.match(/^\/editorial\/([a-f0-9]{48})\//);
   window.editorialPage.session = preview;
+  const product = $(".pe-topbar .product");
+  const heading = openingHeading(document);
+  const originalHeading = heading?.cloneNode(true);
+  let displayedAlias = "";
+  function setTitle(title, alias = "") {
+    product.textContent = product.title = document.title = reader.dataset.title = title;
+    if (!heading || displayedAlias === alias) return false;
+    displayedAlias = alias;
+    if (alias) heading.textContent = alias;
+    else heading.replaceChildren(...originalHeading.cloneNode(true).childNodes);
+    const first = sections[0];
+    if (first?.target.contains(heading)) first.link.lastChild.textContent = outlineTitle(first.target);
+    return true;
+  }
+  window.editorialPage.setTitle = setTitle;
+  const renamed = $("title[data-library-alias]");
+  if (preview) setTitle(document.title || reader.dataset.title, renamed ? document.title : "");
+  else product.textContent = product.title = document.title || reader.dataset.title;
+  renamed?.removeAttribute("data-library-alias");
   const PRESETS = new Set(["minimal", "claude", "nature"]);
   const ratio = value => /^0\.\d+$/.test(value) && Number(value) > 0 && Number(value) < 1;
   const choices = new Map([

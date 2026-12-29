@@ -1,6 +1,6 @@
 # Choosing a format for notes
 
-For article, bookmark and global notes, keep the examples that made the discussion clear, even in a short synthesis. Choose the format by what the reader needs to understand. A single takeaway may need only a sentence.
+For article, bookmark and global notes, keep the examples that made the discussion clear, even in a short synthesis. Choose the format by what the reader needs to understand. A single conclusion may need only a sentence.
 
 | Reader's question | Useful Markdown format |
 | --- | --- |
@@ -9,6 +9,8 @@ For article, bookmark and global notes, keep the examples that made the discussi
 | What happens next, and what changes after feedback? | A narrow logic diagram in a fenced `text` block. Use arrows and labeled branches to show decisions, retries and stopping conditions. |
 
 Keep each example beside the claim it explains. For instance, when two models fit the same observation, compare their predictions for the next experiment side by side and explain which measurement would distinguish them. Keep live notebook references outside code fences.
+
+Chapter links work inside table cells, including headers. Write `[[#method|方法]]` for a local section or `[[articleA#method|方法]]` for a registered source. Prefer `[[articleA#method\|方法]]` in Markdown tables for compatibility with other readers. Both spellings produce the same link in this reader. Use plain pipes between cells. Confirm the label opens the right chapter and the adjacent cell survives a save and reload on a disposable copy.
 
 When using these formats, check the saved note in the rich reader. Verify that tables render as cells, code retains indentation and diagram branches stay aligned. Check the narrow dock and fullscreen view. Shorten headings, split wide tables or stack diagram steps vertically if needed.
 
@@ -22,11 +24,11 @@ Run these commands from the skill directory with the reader's usual environment.
 
 ```sh
 python3 scripts/global_notes.py list --all
-python3 scripts/global_notes.py create '数字与物理任务的评测'
+python3 scripts/global_notes.py create '数字与物理任务的评测' --folder '研究/评测'
 ```
 
-1. List first. Inspect titles, full paths, reference keys and the contents of likely matches. Prefer the user's named destination. Reuse a matching global note for a continuing topic unless the user requests a new file. Use the article entries for source discovery only.
-2. Run **create** only for a new topic or an explicit new file. Choose a short title describing the research question. For a requested path, use its filename stem as the title and pass `--directory "/absolute/existing/folder"`. Creation registers the file and refuses occupied paths. The default folder is `notes/` beside the library database. Use the returned `refKey` exactly, including any disambiguating suffix. Never create an HTML stub or write directly to SQLite.
+1. List first. Inspect titles, virtual folder paths, full file paths, reference keys and the contents of likely matches. Prefer the user's named destination. Reuse a matching global note for a continuing topic unless the user requests a new file. Use the article entries for source discovery only.
+2. Run **create** only for a new topic or an explicit new file. Choose a short title describing the research question. For a requested virtual folder use `--folder '研究/评测'`. Omit it to keep the note at the root. For a physical path, use its filename stem as the title and pass `--directory "/absolute/existing/folder"`. Creation registers the file and refuses occupied paths. The default folder is `notes/` beside the library database. Use the returned `refKey` exactly, including any disambiguating suffix. Moving or renaming the note preserves this key and the file path. Deleted notes are excluded from listing and appending. Never create an HTML stub or write directly to SQLite.
 3. Read the existing Markdown before writing. Preserve its structure and language. If the point is already covered, add only the change in reasoning or skip a duplicate.
 
 ## Write a synthesis and verify

@@ -34,7 +34,9 @@ Shared restrained semantic tones (for callouts, equation terms, comment states, 
 
 ## Page Layout & Responsive Shell
 
-Set `data-title` on `.pe-reading`. The shared reader derives the directory from each section’s `h2` or opening `h1`, then its articles and direct `h3` headings in document order. Use a stable ID on each target. Keep a heading inside an article to make one entry for that article. Headings inside cards stay out of the directory.
+Write the outline as a sequence of short statements. Put the subject and the key action or finding in the heading. For example, “CRAQ 多点读，沿链写” tells the reader what happens on each operation. Use a question only for a genuine Q&A entry. Check the generated directory without reading the body.
+
+Match `.pe-reading[data-title]` to the document title. In the library, the registered display name controls the top bar and browser tab. A custom name overrides the opening H1 and its directory label at display time. The shared reader derives the directory from each section’s `h2` or opening `h1`, then its articles and direct `h3` headings in document order. Use a stable ID on each target. Keep a heading inside an article to make one entry for that article. Headings inside cards stay out of the directory.
 
 ```
 header.pe-topbar (sticky, 62px)

@@ -350,9 +350,14 @@ body.ed-dock-open:not(.ed-dock-bottom) { --ed-right: var(--ed-drawer-w); }
 .ed-dock-bottom #directory { bottom: var(--ed-drawer-h); }
 .ed-toc-overlay #directory { box-shadow: 6px 0 20px rgb(0 0 0 / .10); }
 #directory .railhead { padding: 0 0 0 28px; min-height: 52px; flex-shrink: 0; }
+@media screen and (max-width: 760px), screen and (hover: none) and (pointer: coarse) {
+  #left-toc-toggle { display: none; }
+  #directory .railhead { padding-left: 0; }
+  body { --ed-toc-button-space: 0px; }
+}
 @media screen {
   body:not(.ed-toc-left) .pe-reading, .ed-toc-overlay .pe-reading {
-    padding-left: max(0px, 40px - (100vw - var(--ed-right, 0px)) * .04);
+    padding-left: max(0px, var(--ed-toc-button-space, 40px) - (100vw - var(--ed-right, 0px)) * .04);
   }
   /* Keep the original center line until the outline runs out of margin. */
   .ed-toc-left:not(.ed-toc-overlay) .pe-reading > :is(.layout, footer.line) {
@@ -377,10 +382,14 @@ body.ed-dock-open:not(.ed-dock-bottom) { --ed-right: var(--ed-drawer-w); }
 .railhead span { font: 12px var(--mono); }
 nav { display: block; font-size: 15px; color: var(--body); height: auto; }
 nav a { position: relative; height: auto; display: flex; align-items: center; gap: 14px; padding: 7px 0; overflow-wrap: anywhere; }
-#directory nav > div > a { align-items: baseline; }
+#directory nav a { border-radius: 7px; padding-inline: 8px; }
+#directory nav > div > a { align-items: baseline; gap: 10px; }
+#directory nav a:hover { background: var(--faint); }
+#directory nav > div:not(:has(.sub [aria-current])) > a[aria-current],
+#directory .sub a[aria-current] { background: var(--wash); color: var(--emphasis); }
 #directory nav > div > a > em { flex: none; white-space: nowrap; }
 nav a[aria-current] { color: var(--ink); font-weight: 600; }
-nav a[aria-current] em, nav a[aria-current]:hover, .sub a[aria-current] { color: var(--emphasis); }
+nav a[aria-current] em, nav a[aria-current]:hover { color: var(--emphasis); }
 :where(#directory) nav em { font: 13px var(--mono); color: var(--muted); }
 :where(main) em { font: inherit; }
 :where(main :is(p, li, dd, dt, blockquote, figcaption, td), .tiptap, .ed-reply-body) :is(em, i) {
@@ -389,18 +398,9 @@ nav a[aria-current] em, nav a[aria-current]:hover, .sub a[aria-current] { color:
   font-style: italic;
   font-synthesis-style: none;
 }
-.sub { margin: 3px 0 12px 7px; border-left: 1px solid var(--hair); padding-left: 23px; }
-nav > div:not(.current) .sub { display: none; }
-.sub a { font-size: 13px; color: var(--muted); padding: 4px 0; line-height: 1.65; white-space: normal; }
-.sub a[aria-current]:before {
-  content: "";
-  width: 2px;
-  position: absolute;
-  left: -24px;
-  top: 5px;
-  bottom: 5px;
-  background: var(--brand-color);
-}
+#directory .sub { margin: 3px 0 12px; }
+#directory nav > div:not(.current) .sub { display: none; }
+#directory .sub a { padding: 5px 8px 5px 34px; font-size: 13px; color: var(--muted); line-height: 1.65; white-space: normal; }
 
 /* Section rhythm & editorial typography */
 section, #sec-overview { position: relative; padding: 42px 0 58px; border: 0; }
@@ -425,7 +425,7 @@ h2 i {
 }
 h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 12px; }
 p { color: var(--body); }
-section > p { max-width: 44em; line-height: 1.95; }
+section > p { line-height: 1.95; }
 section > p + p { margin-top: 14px; }
 .head { flex-wrap: wrap; row-gap: 10px; font-weight: 600; }
 .fig { font: italic var(--ed-caption-size)/1.3 var(--sans); color: var(--emphasis); margin-right: 13px; white-space: nowrap; }

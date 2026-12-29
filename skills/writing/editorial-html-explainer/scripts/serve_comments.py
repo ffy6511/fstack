@@ -291,6 +291,14 @@ def library_db():
     db.execute("""CREATE TABLE IF NOT EXISTS article_labels (
         path TEXT PRIMARY KEY, alias TEXT DEFAULT '', tags TEXT DEFAULT '[]', hidden INTEGER DEFAULT 0
     )""")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_folders'").fetchone():
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS library_folders (
+                kind TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(kind,path))""")
+            for kind in KINDS:
+                for folder in set(folder_members(db, kind).values()):
+                    add_parents(db, kind, folder)
     return db
 
 
@@ -302,8 +310,22 @@ def read_document(path):
     return html
 
 
+ARTICLE_TITLE = re.compile(rb"<title\b[^>]*>(.*?)</title\s*>", re.I | re.S)
+
+
+def article_page(path):
+    """Apply a library rename only to the response, never to the source file."""
+    html = read_document(path)
+    with closing(library_db()) as db:
+        row = db.execute("SELECT alias FROM article_labels WHERE path=?", (str(path),)).fetchone()
+    if not row or not row[0]:
+        return html
+    title = f'<title data-library-alias>{markup.escape(row[0])}</title>'.encode()
+    return ARTICLE_TITLE.sub(lambda _: title, html, count=1)
+
+
 def register(path, html):
-    match = re.search(rb"<title\b[^>]*>(.*?)</title\s*>", html, re.I | re.S)
+    match = ARTICLE_TITLE.search(html)
     title = markup.unescape(match[1].decode("utf-8")).strip() if match else path.stem
     with closing(library_db()) as db, db:
         db.execute("UPDATE article_labels SET hidden=0 WHERE path=? AND hidden=1", (str(path),))
@@ -340,14 +362,111 @@ def lookup(server, mapping, key):
     return mapping.get(key)
 
 
+# Paths in the tree are virtual. Only registered document tokens select real files.
+KINDS = {"article": "articles", "note": "global_notes", "bookmark": "bookmarks"}
+
+
+def folder_path(value):
+    if not isinstance(value, str):
+        raise ValueError("请选择有效的文件夹")
+    if not value.strip() or value.strip() == "未分类":
+        return ""
+    parts = [part.strip() for part in value.split("/")]
+    if len(parts) > 32 or any(part in ("", ".", "..", "全部", "未分类") or
+                              len(part) > 80 or re.search(r"[#，,\\\x00-\x1f]", part) for part in parts):
+        raise ValueError("请使用有效的文件夹名，每层最多 80 字，最多 32 层")
+    return "/".join(parts)
+
+
+def add_parents(db, kind, folder):
+    while folder:
+        db.execute("INSERT OR IGNORE INTO library_folders VALUES (?,?)", (kind, folder))
+        folder = folder.rpartition("/")[0]
+
+
+def folder_members(db, kind):
+    table = KINDS[kind]
+    return {name: next(iter(json.loads(tags)), "") for name, tags in db.execute(
+        f"SELECT d.path,l.tags FROM {table} d JOIN article_labels l ON d.path=l.path")}
+
+
+def move_item(db, path, folder):
+    db.execute("""INSERT INTO article_labels(path,tags) VALUES(?,?)
+                  ON CONFLICT(path) DO UPDATE SET tags=excluded.tags""",
+               (str(path), json.dumps([folder] if folder else [])))
+
+
+def organize(path, data):
+    action, kind = data["action"], data["kind"]
+    if kind not in KINDS:
+        raise ValueError("未知类型")
+    with closing(library_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        folders = {row[0] for row in db.execute("SELECT path FROM library_folders WHERE kind=?", (kind,))}
+        parent = folder_path(data.get("parent", ""))
+        if parent and parent not in folders:
+            raise ValueError("目标文件夹已变动，请刷新后重试")
+        if action in ("move-item", "edit-note", "delete-note", "restore-note"):
+            if not db.execute(f"SELECT 1 FROM {KINDS[kind]} WHERE path=?", (str(path),)).fetchone():
+                raise ValueError("条目已失效")
+            if action == "move-item":
+                move_item(db, path, parent)
+                return
+            if kind != "note":
+                raise ValueError("仅支持管理全局笔记")
+            if action == "edit-note":
+                title = string(data, "title").strip()
+                if not title or len(title) > 160 or re.search(r"[\x00-\x1f]", title):
+                    raise ValueError("请填写 1 至 160 字的名称")
+                db.execute("UPDATE global_notes SET title=? WHERE path=?", (title, str(path)))
+                move_item(db, path, parent)
+            else:
+                db.execute("""INSERT INTO article_labels(path,hidden) VALUES(?,?)
+                              ON CONFLICT(path) DO UPDATE SET hidden=excluded.hidden""",
+                           (str(path), int(action == "delete-note")))
+            return
+
+        source = folder_path(data.get("source", ""))
+        if action != "new-folder" and source not in folders:
+            raise ValueError("文件夹已变动，请刷新后重试")
+        if action == "delete-folder":
+            members = {name for name, folder in folder_members(db, kind).items() if folder == source}
+            hidden = "b.hidden" if kind == "bookmark" else "l.hidden"
+            removed = {name for (name,) in db.execute(
+                f"SELECT b.path FROM {KINDS[kind]} b JOIN article_labels l ON b.path=l.path WHERE {hidden}=1")}
+            if any(f.startswith(source + "/") for f in folders) or members - removed:
+                raise ValueError("请先移出文件夹中的条目和子文件夹")
+            # A later restore should land in the nearest surviving parent.
+            for name in members:
+                move_item(db, name, source.rpartition("/")[0])
+            db.execute("DELETE FROM library_folders WHERE kind=? AND path=?", (kind, source))
+            return
+        name = folder_path(data["name"])
+        if not name or "/" in name:
+            raise ValueError("请输入单层文件夹名")
+        target = folder_path("/".join(filter(None, (parent, name))))
+        if target in folders:
+            raise ValueError("同一层已存在这个文件夹")
+        if action == "new-folder":
+            db.execute("INSERT INTO library_folders VALUES (?,?)", (kind, target))
+            return
+        if action != "edit-folder" or parent == source or parent.startswith(source + "/"):
+            raise ValueError("文件夹不能移到自身或其子文件夹")
+        branch = {f: folder_path(target + f[len(source):]) for f in folders
+                  if f == source or f.startswith(source + "/")}
+        for old, new in branch.items():
+            db.execute("UPDATE library_folders SET path=? WHERE kind=? AND path=?", (new, kind, old))
+        for filename, folder in folder_members(db, kind).items():
+            if folder in branch:
+                move_item(db, filename, branch[folder])
+
+
 def save_labels(db, path, alias, category):
     if not isinstance(alias, str) or len(alias) > 160:
         raise ValueError("请填写不超过 160 字的标题")
-    if (not isinstance(category, str) or len(category) > 48 or re.search(r"[#，,\r\n]", category)
-            or category.strip() == "全部"):
-        raise ValueError("请输入一个分类名称，不能用分隔符或“全部”")
-    category = category.strip()
-    tags = [] if category in ("", "未分类") else [category]
+    category = folder_path(category)
+    add_parents(db, "bookmark" if Path(path).suffix == ".md" else "article", category)
+    tags = [category] if category else []
     db.execute("""INSERT INTO article_labels(path,alias,tags) VALUES(?,?,?)
                   ON CONFLICT(path) DO UPDATE SET alias=excluded.alias,tags=excluded.tags,hidden=0""",
                (str(path), alias.strip(), json.dumps(tags)))
@@ -382,7 +501,7 @@ def favorite_summary(path, modified_ns, size):
 
 
 # Notebook references are derived from the saved Markdown. Never index example code.
-WIKI_LINK = re.compile(r"(?<!\\)\[\[([^\[\]\n|]+)(?:\|[^\[\]\n]*)?\]\]")
+WIKI_LINK = re.compile(r"(?<!\\)\[\[([^\[\]\n|]+?)(?:\\?\|[^\[\]\n]*)?\]\]")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
@@ -437,7 +556,7 @@ def reference_keys(db):
     return keys
 
 
-def create_global_note(title, directory=""):
+def create_global_note(title, directory="", folder_name=""):
     if not isinstance(title, str) or not isinstance(directory, str):
         raise ValueError("请填写笔记名称和文件夹")
     title = re.sub(r"\.md$", "", title.strip(), flags=re.I).strip()
@@ -468,6 +587,10 @@ def create_global_note(title, directory=""):
             key = f"{stem}~{n}"
         db.execute("INSERT INTO global_notes(path,title,ref_key,opened) VALUES(?,?,?,?)",
                    (str(path), title, key, time.time()))
+        if folder_name:
+            destination = folder_path(folder_name)
+            add_parents(db, "note", destination)
+            move_item(db, path, destination)
         # File creation must succeed exclusively before the registration is committed.
         path.touch(mode=0o600, exist_ok=False)
     return path, key
@@ -615,7 +738,9 @@ def bookmark_page(title, href):
 def global_page(path):
     if not path.is_file() or path.resolve() != path:
         raise ValueError("Missing global note")
-    return reader_page(path.stem, "data-global-note", "")
+    with closing(library_db()) as db:
+        title = db.execute("SELECT title FROM global_notes WHERE path=?", (str(path),)).fetchone()
+    return reader_page(title[0] if title else path.stem, "data-global-note", "")
 
 
 def reader_page(title, attribute, content, assets="assets/"):
@@ -629,7 +754,7 @@ def reader_page(title, attribute, content, assets="assets/"):
             f'<div class="pe-reading" data-title="{title}"><main>{content}</main></div>{scripts}</body></html>').encode()
 
 
-def library_request(server, current):
+def library_request(server, current, tree=False):
     items = []
     with closing(library_db()) as db:
         keys = reference_keys(db)
@@ -651,12 +776,18 @@ def library_request(server, current):
                               path=display, refKey=keys[name], outgoing=outgoing(path),
                               current=path == current, category=next(iter(json.loads(tags or "[]")), ""),
                               favorites=favorites, threadTags=thread_tags, url=document_route(server, path)))
-        for name, title in db.execute("SELECT path,title FROM global_notes ORDER BY opened DESC,title"):
+        trash = []
+        for name, title, tags, hidden in db.execute("""SELECT n.path,n.title,l.tags,l.hidden FROM global_notes n
+                LEFT JOIN article_labels l ON n.path=l.path ORDER BY n.opened DESC,n.title"""):
             path = Path(name)
             if not path.is_file() or path.resolve() != path:
                 continue
             display = "~/" + str(path.relative_to(Path.home())) if path.is_relative_to(Path.home()) else name
-            items.append(dict(kind="note", title=title, originalTitle=title, alias="", category="",
+            if hidden:
+                if tree:
+                    trash.append(dict(title=title, path=display, url=document_route(server, path)))
+                continue
+            items.append(dict(kind="note", title=title, originalTitle=path.stem, alias="", category=next(iter(json.loads(tags or "[]")), ""),
                               path=display, refKey=keys[name], outgoing=outgoing(path), current=path == current,
                               favorites=[], threadTags=[], url=document_route(server, path)))
         rows = db.execute("""SELECT b.path,b.title,b.href,l.alias,l.tags FROM bookmarks b
@@ -667,6 +798,11 @@ def library_request(server, current):
                               alias=alias or "", category=next(iter(json.loads(tags or "[]")), ""),
                               path=name, href=href, refKey=keys[name], outgoing=outgoing(path), current=path == current,
                               favorites=[], threadTags=[], url=document_route(server, path)))
+        if tree:
+            folders = {kind: [] for kind in KINDS}
+            for kind, folder in db.execute("SELECT kind,path FROM library_folders ORDER BY path COLLATE NOCASE"):
+                folders[kind].append(folder)
+            return json.dumps(dict(items=items, folders=folders, trash=trash), ensure_ascii=False).encode()
     return json.dumps(items, ensure_ascii=False).encode()
 
 
@@ -769,9 +905,7 @@ class Handler(BaseHTTPRequestHandler):
         if not origin:
             return self.respond(404)
         if self.path == "/" and origin.startswith("https://"):
-            # Reuse the existing asset and API scope without opening a document.
-            folder = server.route.rsplit("/", 1)[0]
-            return self.respond(200, reader_page("文章库", "data-library-home", "", folder + "/assets/"))
+            return self.respond(200, library_home(server))
         resource = re.fullmatch(r"/editorial/([a-f0-9]{48})/assets/([\w.-]+)", self.path)
         if resource:
             token, name = resource.groups()
@@ -791,10 +925,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             is_note = document.suffix == ".md"
             bookmark = bookmark_for(document)
+            if is_note and not bookmark and not registered_note(document):
+                return self.respond(200, library_home(server))
             if bookmark:
                 html = bookmark_page(*bookmark)
             else:
-                html = global_page(document) if is_note else link_assets(read_document(document))
+                html = global_page(document) if is_note else link_assets(article_page(document))
             with closing(library_db()) as db, db:
                 table = "bookmarks" if bookmark else "global_notes" if is_note else "articles"
                 db.execute(f"UPDATE {table} SET opened=? WHERE path=?", (time.time(), str(document)))
@@ -817,6 +953,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/ping":
             return self.respond(204)
         is_note = document.suffix == ".md"
+        if is_note and self.path != "/library" and not bookmark_for(document) and not registered_note(document):
+            return self.respond(409)
         if is_note and self.path not in ("/library", "/bookmark-title", "/notes", "/note-position"):
             return self.respond(404)
         if self.headers.get_content_type() != "application/json":
@@ -840,6 +978,15 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == "/library":
                     if payload == {}:
                         result = library_request(server, document)
+                    elif payload == {"action": "tree"}:
+                        result = library_request(server, document, tree=True)
+                    elif isinstance(payload, dict) and payload.get("action") in (
+                            "new-folder", "edit-folder", "delete-folder", "move-item",
+                            "edit-note", "delete-note", "restore-note"):
+                        try:
+                            organize(document, payload)
+                        except ValueError as exc:
+                            return self.respond(409, json.dumps({"error": str(exc)}).encode(), "application/json")
                     elif isinstance(payload, dict) and payload.get("action") == "add-bookmark":
                         try:
                             path = add_bookmark(payload.get("href"), payload.get("title", ""), payload.get("category", ""))
@@ -851,7 +998,7 @@ class Handler(BaseHTTPRequestHandler):
                             db.execute("UPDATE bookmarks SET hidden=1 WHERE path=?", (str(document),))
                     elif isinstance(payload, dict) and payload.get("action") == "create-note":
                         try:
-                            path, key = create_global_note(payload.get("title"), payload.get("directory", ""))
+                            path, key = create_global_note(payload.get("title"), payload.get("directory", ""), payload.get("folder", ""))
                         except ValueError as exc:
                             return self.respond(409, json.dumps({"error": str(exc)}).encode(), "application/json")
                         result = json.dumps(dict(url=document_route(server, path), refKey=key)).encode()
@@ -871,7 +1018,7 @@ class Handler(BaseHTTPRequestHandler):
                     if hidden and hidden[0]:
                         return self.respond(404)
                     # The shared directory builder reads an inert template, never a live page.
-                    result = json.dumps(read_document(document).decode("utf-8"), ensure_ascii=False).encode()
+                    result = json.dumps(article_page(document).decode("utf-8"), ensure_ascii=False).encode()
                 elif self.path == "/threads":
                     result = json.dumps(read_store(document.read_bytes())[1], ensure_ascii=False).encode()
                 elif self.path == "/notes":
@@ -919,9 +1066,15 @@ class PreviewServer(ThreadingHTTPServer):
         super().process_request(request, client_address)
 
 
+def library_home(server):
+    folder = server.route.rsplit("/", 1)[0]
+    return reader_page("文章库", "data-library-home", "", folder + "/assets/")
+
+
 def registered_note(path):
     with closing(library_db()) as db:
-        return db.execute("SELECT 1 FROM global_notes WHERE path=?", (str(path),)).fetchone() is not None
+        return db.execute("""SELECT 1 FROM global_notes n LEFT JOIN article_labels l ON n.path=l.path
+                           WHERE n.path=? AND coalesce(l.hidden,0)=0""", (str(path),)).fetchone() is not None
 
 
 def make_server(path, port=0):

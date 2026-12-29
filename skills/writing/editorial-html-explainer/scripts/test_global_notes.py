@@ -1,4 +1,5 @@
 """Independent notebooks, shared reference keys and non-destructive Agent edits."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,76 @@ class GlobalNotesTest(unittest.TestCase):
         env = patch.dict(os.environ, XDG_DATA_HOME=str(self.root))
         env.start()
         self.addCleanup(env.stop)
+
+    def test_virtual_tree_migration_and_subtree_moves(self):
+        article = self.root / "实验.html"
+        article.write_bytes((server.ASSETS / "scaffold.html").read_bytes())
+        server.register(article, article.read_bytes())
+        server.update_article(article, dict(action="label", alias="方法", category="调研"))
+        server.update_article(article, dict(action="reading", read=True))
+        bookmark = server.add_bookmark("https://example.org/", "参考", "调研")
+        with closing(server.library_db()) as db, db:
+            db.execute("DROP TABLE library_folders")  # Simulate a pre-tree library.
+        with server.make_server(article) as http:
+            def tree():
+                return json.loads(server.library_request(http, article, tree=True))
+
+            self.assertEqual(tree()["folders"], dict(article=["调研"], bookmark=["调研"], note=[]))
+            def edit(action, **kwargs):
+                server.organize(article, dict(kind="article", action=action, **kwargs))
+
+            edit("new-folder", name="系统", parent="调研")
+            edit("new-folder", name="存储", parent="调研/系统")
+            edit("move-item", parent="调研/系统/存储")
+            before = tree()
+            for action, args in [
+                    ("new-folder", dict(name="系统", parent="调研")),
+                    ("edit-folder", dict(source="调研", name="方向", parent="调研/系统")),
+                    ("move-item", dict(parent="另一个目录")),
+                    ("delete-folder", dict(source="调研/系统/存储")),
+                    ("delete-folder", dict(source="调研"))]:
+                with self.assertRaises(ValueError):
+                    edit(action, **args)
+            self.assertEqual(tree(), before)
+            edit("edit-folder", source="调研/系统", name="架构", parent="")
+            row, link = tree()["items"]
+            self.assertEqual(row, dict(before["items"][0], category="架构/存储"))
+            self.assertEqual((row["title"], row["read"]), ("方法", True))
+            self.assertEqual(link["category"], "调研")
+            self.assertFalse(bookmark.exists())
+            edit("delete-folder", source="调研")
+            self.assertEqual(set(tree()["folders"]["article"]), {"架构", "架构/存储"})
+
+    def test_note_trash_preserves_links_and_cursor(self):
+        note, key = server.create_global_note("思考", str(self.root), "工作/调研")
+        source, _ = server.create_global_note("引用")
+        source.write_text(f"[[{key}]]")
+        note.write_text("保留我\n")
+        position = dict(raw=False, top=18, anchor=1, head=2)
+        server.save_note_position(note, dict(position=position, updated=42))
+        with server.make_server(source) as http:
+            def tree():
+                return json.loads(server.library_request(http, source, tree=True))
+
+            def edit(action, **kwargs):
+                server.organize(note, dict(action=action, kind="note", **kwargs))
+
+            original = next(i for i in tree()["items"] if i["refKey"] == key)
+            edit("edit-note", title="方向", parent="工作/调研")
+            edit("delete-note")
+            self.assertEqual([i["title"] for i in tree()["trash"]], ["方向"])
+            self.assertEqual(len(json.loads(server.library_request(http, source))), 1)
+            self.assertEqual(len(list(agent.entries(False))), 1)
+            with self.assertRaises(ValueError):
+                agent.append_note(key, "仍在回收站")
+            edit("delete-folder", source="工作/调研")
+            edit("restore-note")
+            rows = tree()["items"]
+            self.assertEqual(next(i for i in rows if i["refKey"] == key),
+                             dict(original, title="方向", category="工作"))
+            self.assertEqual(server.outgoing(source), [key])
+            self.assertEqual(note.read_text(), "保留我\n")
+            self.assertEqual(json.loads(server.note_request(note, {}))["position"], position)
 
     def test_agent_and_graph(self):
         path, key = server.create_global_note("研究方向")
@@ -51,6 +122,15 @@ class GlobalNotesTest(unittest.TestCase):
             self.assertEqual(server.lookup(fresh, fresh.pages, route), path)
         self.assertFalse(path.with_suffix(".notes.md").exists())
         self.assertEqual(sidecar.read_text(), f"[[{key}]]")
+
+    def test_table_aliases_keep_the_same_graph_targets_after_serialization(self):
+        note, _ = server.create_global_note("比较")
+        note.write_text(r"""| 项目 | 说明 |
+| --- | --- |
+| [[实验#method|方法]] | [[资料\|链接]] |
+| [[实验#method\|方法]] | `[[忽略#代码|例子]]` |
+""")
+        self.assertEqual(server.outgoing(note), ["实验#method", "资料", "实验#method"])
 
     def test_exclusive_creation_and_conflicts(self):
         existing = self.root / "已有.md"

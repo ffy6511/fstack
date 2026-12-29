@@ -38,7 +38,9 @@ function network(host, articles, all, state, post) {
   const edges = [], missing = new Map();
   for (const from of all) {
     const occurrences = new Map();
-    for (const raw of from.outgoing || []) {
+    for (const indexed of from.outgoing || []) {
+      // Older running preview servers retained the escape before a table alias.
+      const raw = indexed.replace(/\\$/, "");
       const occurrence = occurrences.get(raw) || 0;
       occurrences.set(raw, occurrence + 1);
       const { name, kind, id } = splitTarget(raw);

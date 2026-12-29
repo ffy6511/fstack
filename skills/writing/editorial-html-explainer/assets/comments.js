@@ -172,7 +172,7 @@
       activeFilter = "all";
       renderDrawer();
     }
-    var vocabulary = [], categories = [];
+    var vocabulary = [], folders = { article: [], bookmark: [], note: [] };
     function knownTags() {
       return Array.from(new Set(vocabulary.concat(state.threads.flatMap(t => t.tags || []))));
     }
@@ -184,37 +184,35 @@
       } catch { return ""; }
       finally { clearTimeout(timer); }
     }
-    function categoryHints(input, hints) {
-      hints.replaceChildren();
-      for (const name of [...categories, ""]) {
-        const option = document.createElement("button");
-        option.type = "button";
-        option.textContent = name || "未分类";
-        option.setAttribute("aria-pressed", String(input.value.trim().toLowerCase() === name.toLowerCase()));
-        option.onclick = () => { input.value = name; categoryHints(input, hints); input.focus(); };
-        hints.append(option);
+    function fillFolders(select, kind, value = "", exclude = "") {
+      select.replaceChildren(new Option("根目录", ""));
+      for (const path of folders[kind]) {
+        if (exclude && (path === exclude || path.startsWith(exclude + "/"))) continue;
+        select.add(new Option(path.split("/").join(" / "), path));
       }
+      select.value = folders[kind].includes(value) ? value : "";
     }
     function editLabels(host, data, save, article) {
       var old = host.querySelector(".ed-label-editor");
       if (old) { old.remove(); return; }
-      var bookmark = data.kind === "bookmark";
+      var bookmark = data.kind === "bookmark", note = data.kind === "note";
       var form = document.createElement("form");
       form.className = "ed-label-editor";
       form.innerHTML = (article ? '<div class="ed-edit-title"><input name="alias" maxlength="160" aria-label="显示标题" placeholder="显示标题">' +
         (bookmark ? '<button type="button" data-fetch-title>获取标题</button>' : '') + '</div>' : "") +
-        (article ? '<input name="category" maxlength="48" aria-label="文章分类" placeholder="输入一个分类，留空为未分类">' :
+        (article ? '<select name="category" aria-label="所属文件夹"></select>' :
           '<input name="labels" aria-label="编辑标签" placeholder="输入标签，用空格或逗号分隔">') +
         '<div class="ed-tag-hints"></div><div class="ed-label-actions">' +
-        (article ? '<button type="button" data-remove title="仅从登记表移除，保留文件">从列表移除</button>' : "") +
+        (note ? '<button type="button" data-remove title="移入已删除，保留 Markdown 文件">删除</button>' : article ? '<button type="button" data-remove title="仅从登记表移除，保留文件">从列表移除</button>' : "") +
         '<span role="status"></span><button type="button" data-cancel>取消</button><button type="submit">保存</button></div>';
       host.append(form);
       var input = article ? form.elements.category : form.elements.labels;
       if (article) {
-        form.elements.alias.value = bookmark ? data.title : data.alias;
-        form.elements.alias.placeholder = data.originalTitle;
+        fillFolders(input, data.kind, data.category);
+        if (note) form.elements.alias.setAttribute("aria-label", "笔记名称");
+        form.elements.alias.value = data.title;
+        form.elements.alias.placeholder = data.title;
         if (bookmark) {
-          input.setAttribute("aria-label", "书签分类");
           const fetchTitle = form.querySelector("[data-fetch-title]");
           const status = form.querySelector('[role="status"]');
           fetchTitle.onclick = async () => {
@@ -241,7 +239,7 @@
         var last = /[\s,#，]$/.test(input.value) ? "" : terms.at(-1) || "";
         var hints = form.querySelector(".ed-tag-hints");
         hints.replaceChildren();
-        if (article) return categoryHints(input, hints);
+
         knownTags().filter(t => !terms.includes(t.toLowerCase()) && t.toLowerCase().includes(last)).slice(0, 8).forEach(t => {
           var b = document.createElement("button");
           b.type = "button";
@@ -256,8 +254,7 @@
           hints.append(b);
         });
       }
-      input.oninput = suggest;
-      suggest();
+      if (!article) { input.oninput = suggest; suggest(); }
       if (session && !article) post("/library", {}).then(r => r.json()).then(items => {
         vocabulary = items.flatMap(i => i.threadTags);
         suggest();
@@ -269,25 +266,34 @@
       async function submit(remove) {
         var tags = Array.from(new Map(split(input.value).map(t => [t.toLowerCase(), t])).values());
         var status = form.querySelector('[role="status"]');
-        if (article && !remove && (/[#，,]/.test(input.value) || input.value.trim() === "全部")) {
-          status.textContent = "请输入一个分类名称，不能用分隔符或“全部”";
+        const title = article ? form.elements.alias.value.trim() : "";
+        if (note && !remove && !title) {
+          status.textContent = "请填写笔记名称";
           return;
         }
         if (!article && (tags.length > 64 || tags.some(t => t.length > 48))) { status.textContent = "标签过长或过多"; return; }
         try {
-          await save(remove ? { action: bookmark ? "remove-bookmark" : "remove" } : article
-            ? { action: "label", alias: form.elements.alias.value.trim(), category: input.value.trim() }
+          await save(note ? (remove ? { action: "delete-note", kind: "note" }
+            : { action: "edit-note", kind: "note", title, parent: input.value })
+            : remove ? { action: bookmark ? "remove-bookmark" : "remove" } : article
+            ? { action: "label", alias: title === data.originalTitle ? "" : title, category: input.value.trim() }
             : { action: "tags", id: data.id, tags });
           form.remove();
         } catch (_) { status.textContent = "保存失败，请重试"; }
       }
       if (article) form.querySelector("[data-remove]").onclick = function () {
         if (this.dataset.confirm) submit(true);
-        else { this.dataset.confirm = "yes"; this.textContent = "确认移除"; }
+        else {
+          this.dataset.confirm = "yes";
+          this.textContent = note ? "确认" : "确认移除";
+          if (note) form.querySelector('[role="status"]').textContent = "移入已删除，保留原文件";
+        }
       };
       form.onsubmit = e => { e.preventDefault(); submit(false); };
-      input.focus();
-      input.select();
+      const field = article ? form.elements.alias : input;
+      field.focus();
+      if (article) field.setSelectionRange(field.value.length, field.value.length);
+      else field.select();
     }
 
     // Only the local review server can resolve registered files.
@@ -377,7 +383,7 @@
       setNoteFull(false);
       dispose();
       if (!traversing) history.pushState(null, "", target.href);
-      document.title = page.title;
+      document.head.querySelector("title").replaceWith(page.head.querySelector("title"));
       document.documentElement.lang = page.documentElement.lang || "zh-CN";
       document.head.querySelectorAll("[data-editorial-article]").forEach(el => el.remove());
       for (const style of page.head.querySelectorAll("style[data-editorial-article]")) document.head.append(style);
@@ -1000,28 +1006,76 @@
       (active || document.body).append(selBar, preview, composer);
       if (!e.target.open) window.getSelection().removeAllRanges();
     });
-    var hovered = null, hoverTimer;
+    var hovered = null, hoverTimer, previousDescription;
     function hidePreview() {
       clearTimeout(hoverTimer);
       preview.hidden = true;
-      if (hovered && main.contains(hovered)) hovered.removeAttribute("aria-describedby");
+      if (hovered?.getAttribute("aria-describedby") === preview.id) {
+        if (previousDescription) hovered.setAttribute("aria-describedby", previousDescription);
+        else hovered.removeAttribute("aria-describedby");
+      }
       hovered = null;
     }
     function deferHide() {
       clearTimeout(hoverTimer);
       hoverTimer = setTimeout(hidePreview, 240);
     }
+    function referenceFor(link) {
+      if (!link?.matches("a[href]") || !main.contains(link) || link.closest(".ed-preview")) return;
+      if (!link.hash.startsWith("#ref-") || link.href.split("#")[0] !== location.href.split("#")[0]) return;
+      let id;
+      try { id = decodeURIComponent(link.hash.slice(1)); } catch { return; }
+      const entry = document.getElementById(id);
+      if (entry && main.contains(entry) && !entry.contains(link)) return entry;
+    }
+    function renderReference(link, entry) {
+      const label = "参考文献 " + link.textContent.trim();
+      preview.setAttribute("aria-label", label);
+      preview.querySelector(":scope > small").textContent = label;
+      const content = document.createElement("div");
+      content.setAttribute("role", "listitem");
+      // Copy only citation text, formatting and source URLs. Never duplicate IDs or annotation controls.
+      function copy(node, parent) {
+        if (node.nodeType === Node.TEXT_NODE) return parent.append(node.data);
+        if (node.nodeType !== Node.ELEMENT_NODE || node.matches("script,style,button,[hidden],[data-editorial-ui]")) return;
+        let dest = parent;
+        if (node.matches("a[href]") && /^https?:$/.test(node.protocol)) {
+          dest = document.createElement("a");
+          dest.href = node.href;
+          dest.target = "_blank";
+          dest.rel = "noopener noreferrer";
+        } else if (node.matches("small,em,strong,i,b,code,br,p,div,sup,sub")) {
+          dest = document.createElement(node.localName);
+        }
+        if (dest !== parent) parent.append(dest);
+        for (const child of node.childNodes) copy(child, dest);
+      }
+      for (const child of entry.childNodes) {
+        if (child === entry.firstElementChild && child.matches("span,sup") && child.textContent.trim() === link.textContent.trim()) continue;
+        copy(child, content);
+      }
+      previewList.replaceChildren(content);
+    }
     function showPreview(mark, pointer) {
-      var t = state.threads.find(item => item.id === mark.dataset.commentId);
-      if (!t || !mark.isConnected || pendingAnchor || !selBar.hidden || !window.getSelection().isCollapsed) return;
+      if (!mark.isConnected || pendingAnchor || !selBar.hidden || !window.getSelection().isCollapsed) return;
+      const entry = referenceFor(mark);
+      const t = entry ? null : state.threads.find(item => item.id === mark.dataset.commentId);
+      if (!entry && !t) return;
+      preview.classList.toggle("is-reference", !!entry);
+      preview.classList.toggle("is-tooltip", t?.status === "tooltip");
+      preview.querySelector(":scope > [data-ed-preview-edit]")?.remove();
+      previewOpen.hidden = !t || t.status === "tooltip" || !(pointer?.pointerType === "touch" || touch.matches);
+      if (entry) renderReference(mark, entry);
+      else renderThreadPreview(t);
+      placePreview(mark, pointer);
+    }
+    function renderThreadPreview(t) {
       var replies = t.replies || [];
-      preview.classList.toggle("is-tooltip", t.status === "tooltip");
       preview.setAttribute("aria-label", t.status === "tooltip" ? "注解" : "批注预览");
       preview.firstChild.outerHTML = star(t);
       preview.querySelector("small").textContent = replies.length
         ? (t.status === "solved" ? "已解决" : "批注") + (replies.length > 1 ? " · " + (replies.length - 1) + " 条回复" : "")
         : (COLOR_NAMES[COLORS.indexOf(t.color)] || "") + "色高亮";
-      preview.querySelector(":scope > [data-ed-preview-edit]")?.remove();
       if (replies.length === 1) {
         previewList.insertAdjacentHTML("beforebegin", previewEditButton(replies[0], t.status === "tooltip" ? "编辑注解" : "编辑批注"));
       }
@@ -1031,6 +1085,8 @@
             return '<div role="listitem">' + replyBody(reply) + edit + "</div>";
           }).join("")
         : '<div role="listitem" class="ed-preview-quote">' + escHtml(t.anchor.quote) + '</div>';
+    }
+    function placePreview(mark, pointer) {
       var rects = Array.from(mark.getClientRects());
       var rect = rects.find(r => pointer && pointer.clientY >= r.top && pointer.clientY <= r.bottom) || rects[0];
       if (!rect) return;
@@ -1038,12 +1094,14 @@
       var above = rect.top - 6 - space.top;
       var below = space.bottom - rect.bottom - 6;
       preview.style.setProperty("--ed-preview-space", Math.max(above, below, 0) + "px");
-      previewOpen.hidden = t.status === "tooltip" || !(pointer?.pointerType === "touch" || touch.matches);
+      const right = preview.classList.contains("is-reference") ? space.right : innerWidth;
+      preview.style.setProperty("--ed-preview-width", Math.max(0, right - 24) + "px");
       preview.hidden = false;
       previewList.scrollTop = 0;
+      previousDescription = mark.getAttribute("aria-describedby");
       if (main.contains(mark)) mark.setAttribute("aria-describedby", preview.id);
       var center = pointer ? pointer.clientX : rect.left + rect.width / 2;
-      preview.style.left = Math.max(12, Math.min(innerWidth - preview.offsetWidth - 12, center - preview.offsetWidth / 2)) + "px";
+      preview.style.left = Math.max(12, Math.min(right - preview.offsetWidth - 12, center - preview.offsetWidth / 2)) + "px";
       // Keep the edge next to the mark fixed while Markdown images load.
       var placeAbove = preview.offsetHeight <= above || above >= below;
       preview.style.top = placeAbove ? "auto" : rect.bottom + 6 + "px";
@@ -1068,8 +1126,10 @@
     };
     [main, notes].forEach(root => {
       root.addEventListener("pointerover", function (e) {
-        var mark = e.target.closest(".ed-hl[data-comment-id]");
-        if (!mark || touch.matches || e.pointerType === "touch" || e.buttons) return;
+        if (touch.matches || e.pointerType === "touch" || e.buttons || preview.contains(e.target)) return;
+        const link = root === main && e.target.closest("a[href]");
+        const mark = link && referenceFor(link) ? link : e.target.closest(".ed-hl[data-comment-id]");
+        if (!mark || mark.contains(e.relatedTarget)) return;
         hidePreview();
         hovered = mark;
         hoverTimer = setTimeout(() => showPreview(mark, e), 200);
@@ -1079,14 +1139,19 @@
       });
     });
     main.addEventListener("focusin", function (e) {
-      if (!e.target.matches("mark.ed-hl")) return;
+      if (!e.target.matches("mark.ed-hl") &&
+          !(e.target.matches("a:focus-visible") && referenceFor(e.target))) return;
       hidePreview();
       hovered = e.target;
       showPreview(hovered);
     });
-    main.addEventListener("focusout", deferHide);
+    main.addEventListener("focusout", e => {
+      if (!preview.contains(e.relatedTarget)) deferHide();
+    });
     listen(document, "pointerdown", e => { if (!preview.contains(e.target)) hidePreview(); }, true);
     listen(window, "scroll", e => {
+      // A queued scroll event may arrive just after the pointer lands on the link.
+      if (preview.hidden && hovered?.matches(":hover")) return;
       if (!preview.contains(e.target)) hidePreview();
     }, true);
     listen(window, "resize", hidePreview);
@@ -1157,6 +1222,16 @@
     function mountLibrary() {
       const tools = document.querySelector(".pe-topbar .tools");
       if (!tools) return;
+      const titles = global.BroadcastChannel && new BroadcastChannel("editorial-library-titles");
+      function syncTitle(item) {
+        if (signal.aborted || isHome || item.url !== documentPath) return;
+        const changed = global.editorialPage.setTitle(item.title, item.kind === "article" ? item.alias : "");
+        if (changed) applyHighlights();
+      }
+      if (titles) {
+        titles.onmessage = e => syncTitle(e.data);
+        cleanup(() => titles.close());
+      }
       const group = document.createElement("div");
       group.id = "ed-library";
       const icon = '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>';
@@ -1164,30 +1239,31 @@
         '<button type="button" id="library-toggle" aria-label="搜索文章" title="搜索文章、书签、笔记、收藏和图谱 (⌘P)" aria-expanded="false" aria-controls="library-panel" aria-haspopup="dialog">' +
         icon + '<span>搜索文章</span></button>' +
         '<dialog id="library-panel" aria-label="文章、书签、笔记、收藏与图谱">' +
-          '<label>' + icon + '<input id="library-query" type="text" autocomplete="off" spellcheck="false" aria-label="搜索标题、网址、文件名或目录" placeholder="搜索文章、分类或目录"></label>' +
+          '<label>' + icon + '<input id="library-query" type="text" autocomplete="off" spellcheck="false" aria-label="搜索标题、网址、文件名或目录" placeholder="搜索文章、文件夹或目录"></label>' +
           '<div class="ed-library-tabs"><button data-view="articles" aria-pressed="true">文章</button><button data-view="bookmarks" aria-pressed="false">书签</button><button data-view="notes" aria-pressed="false">笔记</button><button data-view="stars" aria-pressed="false">收藏</button><button data-view="graph" aria-pressed="false">图谱</button>' +
           '<select class="ed-reading-filter" aria-label="筛选阅读状态"><option value="">全部状态</option>' +
           '<option value="unread">待读</option><option value="read">已读</option></select>' +
           '<button type="button" class="ed-new-note" hidden>＋ 新建笔记</button>' +
           '<button type="button" class="ed-add-bookmark" aria-expanded="false" hidden>＋ 添加书签</button>' +
+          '<button type="button" class="ed-new-folder" title="新建文件夹" aria-label="新建文件夹"><svg viewBox="0 0 24 24" width="19" height="19"><path d="M2 6a2 2 0 0 1 2-2h6l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM12 10v7m-3.5-3.5h7"/></svg></button>' +
           '<select aria-label="按高亮颜色筛选" hidden><option value="">全部颜色</option>' +
           COLORS.map((c, i) => '<option value="' + c + '">' + COLOR_NAMES[i] + '色</option>').join("") +
           '<option value="none">无颜色</option></select></div>' +
           '<form class="ed-note-create" hidden>' +
             '<label>笔记名称<input name="subject" placeholder="例如，数字与物理任务的评测" autocomplete="off" required maxlength="160"></label>' +
+            '<label>所属文件夹<select name="folder"></select></label>' +
             '<label>保存位置<input name="directory" placeholder="留空使用默认目录，或填写已有文件夹的绝对路径" autocomplete="off"></label>' +
             '<div><span role="alert"></span><button type="button">取消</button><button type="submit">创建并打开</button></div>' +
           '</form>' +
           '<form class="ed-bookmark-create" hidden>' +
             '<label>网址<input type="url" required name="href" placeholder="https://…" maxlength="8192" autocomplete="off"></label>' +
             '<label>标题<input name="subject" placeholder="粘贴网址后自动获取，可修改" maxlength="160"></label>' +
-            '<label>分类<input name="category" maxlength="48" placeholder="输入一个分类，留空为未分类" autocomplete="off"></label>' +
-            '<div class="ed-tag-hints"></div>' +
+            '<label>所属文件夹<select name="category"></select></label>' +
             '<div><span role="alert"></span><button type="button">取消</button><button type="submit">保存书签</button></div>' +
           '</form>' +
           '<div class="ed-library-tags" aria-label="按标签筛选"></div>' +
           '<div id="library-results"></div>' +
-          '<div class="ed-library-footer"><span role="status"></span><span>⌘ / Ctrl + 单击在新标签页打开</span></div>' +
+          '<div class="ed-library-footer" data-folder=""><span role="status"></span><button class="ed-trash" hidden></button><span>⌘ / Ctrl + 单击在新标签页打开</span></div>' +
         '</dialog>';
       tools.prepend(group);
       const $ = sel => group.querySelector(sel);
@@ -1208,6 +1284,7 @@
         add.setAttribute("aria-expanded", String(show));
         error.textContent = "";
         if (show) {
+          fillFolders(create.elements.folder, "note", create.elements.folder.value);
           if (!create.elements.subject.value) create.elements.subject.value = input.value.trim();
           create.elements.subject.select();
         }
@@ -1220,7 +1297,7 @@
         save.disabled = true;
         error.textContent = "";
         try {
-          const res = await post("/library", { action: "create-note",
+          const res = await post("/library", { action: "create-note", folder: create.elements.folder.value,
             title: create.elements.subject.value.trim(), directory: create.elements.directory.value.trim() });
           if (!res.ok) {
             error.textContent = res.status === 409 ? (await res.json()).error : "创建失败，请检查目录写入权限";
@@ -1229,6 +1306,7 @@
           const note = await res.json();
           note.title = create.elements.subject.value.trim().replace(/\.md$/i, "");
           note.kind = "note";
+          expandPath(create.elements.folder.value, "note");
           create.reset();
           if (panel.classList.contains("is-visible") && !create.hidden) {
             await close();
@@ -1242,8 +1320,6 @@
       const bookmarkForm = $(".ed-bookmark-create"), addBookmark = $(".ed-add-bookmark");
       const address = bookmarkForm.elements.href, issue = bookmarkForm.querySelector("[role=alert]");
       const subject = bookmarkForm.elements.subject, bookmarkCategory = bookmarkForm.elements.category;
-      const suggestCategories = () => categoryHints(bookmarkCategory, bookmarkForm.querySelector(".ed-tag-hints"));
-      bookmarkCategory.oninput = suggestCategories;
       let titleTimer, titleRequest, manualTitle = false;
       function cancelTitle() {
         clearTimeout(titleTimer);
@@ -1281,10 +1357,7 @@
         addBookmark.setAttribute("aria-expanded", String(show));
         cancelTitle();
         if (show) {
-          if (!bookmarkCategory.value && filtersByKind.bookmark.category) {
-            bookmarkCategory.value = categories.find(c => lower(c) === filtersByKind.bookmark.category) || "";
-          }
-          suggestCategories();
+          fillFolders(bookmarkCategory, "bookmark", bookmarkCategory.value);
           if (!address.value && /^https?:\/\//i.test(input.value.trim())) address.value = input.value.trim();
           if (address.value && !subject.value) suggestTitle();
           address.focus();
@@ -1321,7 +1394,7 @@
           }
           bookmarkForm.reset();
           manualTitle = false;
-          filtersByKind.bookmark.category = null;
+          expandPath(category, "bookmark");
           filtersByKind.bookmark.reading = "";
           if (!bookmarkForm.hidden) {
             readingFilter.value = "";
@@ -1337,8 +1410,8 @@
         }
       };
       const filtersByKind = {
-        article: { category: null, reading: "" },
-        bookmark: { category: null, reading: "" }
+        article: { reading: "" },
+        bookmark: { reading: "" }
       };
       const currentFilters = () => filtersByKind[bookmarks ? "bookmark" : "article"];
       readingFilter.onchange = () => {
@@ -1353,36 +1426,38 @@
         previousQuery = input.value;
         previousHint = input.placeholder;
         input.value = "";
-        input.placeholder = "搜索文章笔记或全局笔记";
+        input.placeholder = "搜索笔记、文件夹或网址";
         panel.setAttribute("aria-label", "切换笔记");
         panel.classList.add("ed-note-picker");
         tabs.hidden = filters.hidden = true;
         open();
       }
-      function renderPicker(terms) {
+      function renderPicker(terms, top) {
         list.replaceChildren();
-        const groups = [isBookmark ? "当前书签" : "当前文章", "全局笔记", "文章笔记", "书签笔记"];
-        const sorted = groups.map(() => []);
-        for (const item of entries) {
-          const index = item.kind === "note" ? 1 : item.current ? 0 : item.kind === "bookmark" ? 3 : 2;
-          const path = item.kind === "bookmark" ? item.href : item.kind === "note" ? item.path : item.path.replace(/\.html?$/i, ".notes.md");
-          const text = lower([item.title, item.originalTitle, item.refKey, path, item.path, groups[index], item.category].join(" "));
-          if (terms.every(term => text.includes(term))) sorted[index].push({ item, path });
-        }
+        const groups = { note: "全局笔记", article: "文章笔记", bookmark: "书签笔记" };
+        const filtering = !!input.value.trim();
         let count = 0;
-        sorted.forEach((rows, i) => {
-          if (!rows.length) return;
-          const heading = document.createElement("h4");
-          heading.textContent = groups[i];
-          list.append(heading);
-          for (const {item,path} of rows) {
+        for (const [type, title] of Object.entries(groups)) {
+          const rows = [];
+          for (const item of entries) {
+            if (item.kind !== type) continue;
+            const path = type === "bookmark" ? item.href : type === "note" ? item.path : item.path.replace(/\.html?$/i, ".notes.md");
+            const host = item.current && type !== "note" ? (isBookmark ? "当前书签" : "当前文章") : "";
+            const text = lower([item.title, item.originalTitle, item.refKey, path, item.path, title, host, item.category].join(" "));
+            if (!terms.every(term => text.includes(term))) continue;
             const link = document.createElement("a");
             link.className = "ed-origin";
-            link.href = item.url + (item.kind === "note" ? "" : "#ed-note-full");
+            link.href = item.url + (type === "note" ? "" : "#ed-note-full");
             link.title = path;
             if (item.url === (noteOwner?.url || location.pathname)) link.setAttribute("aria-current", "page");
             const name = document.createElement("strong"), detail = document.createElement("small");
             name.textContent = item.title;
+            if (host) {
+              const badge = document.createElement("span");
+              badge.className = "ed-picker-host";
+              badge.textContent = host;
+              name.prepend(badge);
+            }
             detail.textContent = path;
             link.append(name, detail);
             link.onclick = async e => {
@@ -1391,10 +1466,11 @@
               await close();
               await selectNote(item);
             };
-            list.append(link);
-            count++;
+            rows.push({ item, row: link });
           }
-        });
+          if (rows.length) renderTree(type, rows, filtering, title);
+          count += rows.length;
+        }
         status.textContent = count + " 篇笔记";
         if (!count) {
           const empty = document.createElement("div");
@@ -1402,12 +1478,13 @@
           empty.textContent = "没有匹配的笔记";
           list.append(empty);
         }
-        list.scrollTop = 0;
+        list.scrollTop = top;
       }
       const graphState = { key: "" };
       const lower = value => value.toLowerCase();
       panel.addEventListener("close", () => {
         if (panel.open) return;
+        finishDrag();
         request++;
         if (picking) {
           picking = false;
@@ -1422,15 +1499,263 @@
         toggle.setAttribute("aria-expanded", "false");
         list.replaceChildren();
       });
+      const newFolder = $(".ed-new-folder"), trashButton = $(".ed-trash");
+      let trash = [], inTrash = false, drag = null, dropTarget = null;
+      const kind = () => noteView ? "note" : bookmarks ? "bookmark" : "article";
+      const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+      const basename = path => path.split("/").pop();
+      const inside = (path, folder) => path === folder || path.startsWith(folder + "/");
+      const folded = new Set();
+      try {
+        for (const key of JSON.parse(safeGet("ed-folded") || "[]")) folded.add(key);
+      } catch {}
+      function expandPath(path, type) {
+        for (; path; path = parentOf(path)) folded.delete(type + "/" + path);
+        safeSet("ed-folded", JSON.stringify([...folded]));
+      }
+      async function changeTree(data, item) {
+        const res = await post("/library", data, item?.url.split("/")[2]);
+        if (!res.ok) throw Error(res.status === 409 ? (await res.json()).error : "保存失败，请重试");
+        if (data.action === "new-folder") {
+          input.value = "";
+          if (data.kind !== "note") filtersByKind[data.kind].reading = readingFilter.value = "";
+        }
+        if (data.action === "edit-folder" || data.action === "delete-folder") {
+          const old = data.kind + "/" + data.source;
+          for (const key of [...folded]) {
+            if (!inside(key, old)) continue;
+            folded.delete(key);
+            if (data.name) folded.add([data.kind, data.parent, data.name].filter(Boolean).join("/") + key.slice(old.length));
+          }
+        }
+        expandPath(data.parent, data.kind);
+        await load(true);
+      }
+      function editFolder(source = "", parent = parentOf(source), header) {
+        list.querySelector(".ed-folder-editor")?.remove();
+        const type = kind();
+        const form = document.createElement("form");
+        form.className = "ed-label-editor ed-folder-editor";
+        form.innerHTML = '<input name="folderName" required maxlength="80" aria-label="文件夹名称" placeholder="文件夹名称">' +
+          '<select name="parent" aria-label="上级文件夹"></select>' +
+          '<div class="ed-label-actions">' + (source ? '<button type="button" data-remove>删除空文件夹</button>' : '') +
+          '<span role="status"></span><button type="button" data-cancel>取消</button><button type="submit">' +
+          (source ? '保存' : '创建') + '</button></div>';
+        const name = form.elements.folderName, destination = form.elements.parent;
+        name.value = basename(source);
+        fillFolders(destination, type, parent, source);
+        if (header) header.after(form);
+        else { list.prepend(form); list.scrollTop = 0; }
+        name.focus();
+        name.setSelectionRange(name.value.length, name.value.length);
+        form.querySelector("[data-cancel]").onclick = () => form.remove();
+        form.onkeydown = e => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); form.remove(); }
+        };
+        async function saveFolder(action) {
+          const title = name.value.trim();
+          if (action === "edit-folder" && title === basename(source) && destination.value === parent) return form.remove();
+          try {
+            await changeTree({ action, kind: type, source, name: title, parent: destination.value });
+          } catch (err) { form.querySelector("[role=status]").textContent = err.message; }
+        }
+        if (source) form.querySelector("[data-remove]").onclick = function () {
+          if (this.dataset.confirm) saveFolder("delete-folder");
+          else { this.dataset.confirm = "yes"; this.textContent = "确认"; }
+        };
+        form.onsubmit = e => { e.preventDefault(); saveFolder(source ? "edit-folder" : "new-folder"); };
+      }
+      newFolder.onclick = () => {
+        showForm(false);
+        showBookmarkForm(false);
+        editFolder();
+      };
+      trashButton.onclick = () => { inTrash = !inTrash; input.value = ""; showForm(false); render(); };
+      function renderTrash(terms) {
+        list.replaceChildren();
+        for (const item of trash) {
+          if (!terms.every(t => lower(item.title + " " + item.path).includes(t))) continue;
+          const row = document.createElement("div");
+          row.className = "ed-trash-row";
+          const label = document.createElement("span");
+          label.textContent = item.title;
+          label.title = item.path;
+          const restore = document.createElement("button");
+          restore.textContent = "恢复";
+          restore.onclick = async () => {
+            try { await changeTree({ action: "restore-note", kind: "note" }, item); notebook?.refreshLibrary(); }
+            catch (err) { status.textContent = err.message; }
+          };
+          row.append(label, restore);
+          list.append(row);
+        }
+        status.textContent = "已删除的笔记保留原 Markdown 文件";
+      }
+      function highlightDrop(target) {
+        dropTarget?.classList.remove("ed-drop");
+        dropTarget = target;
+        target?.classList.add("ed-drop");
+      }
+      function finishDrag() {
+        highlightDrop(null);
+        drag?.node.classList.remove("ed-dragging");
+        drag = null;
+        panel.classList.remove("ed-moving");
+      }
+      function destination(el) {
+        const target = el?.closest("[data-folder]");
+        if (!drag || !target || !panel.contains(target)) return null;
+        const path = target.dataset.folder;
+        if (path === drag.parent || (!drag.item && inside(path, drag.source))) return null;
+        return target;
+      }
+      async function moveTo(target) {
+        const { item, source, type } = drag;
+        finishDrag();
+        if (!target) return;
+        const parent = target.dataset.folder;
+        const action = item ? { action: "move-item" } : { action: "edit-folder", source, name: basename(source) };
+        try { await changeTree({ ...action, kind: type, parent }, item); }
+        catch (err) { status.textContent = err.message; }
+      }
+      function movable(node, source, item) {
+        const parent = item ? item.category : parentOf(source);
+        function start() {
+          drag = { node, source, item, parent, type: kind() };
+          node.classList.add("ed-dragging");
+          panel.classList.add("ed-moving");
+        }
+        node.draggable = !touch.matches;
+        node.ondragstart = e => {
+          if (node.querySelector("form")) return e.preventDefault();
+          start();
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", item?.title || source);
+        };
+        node.ondragend = finishDrag;
+        if (!touch.matches) return;
+        // Reserve only the grip for moving. Swiping a title still scrolls the list.
+        const grip = document.createElement("span");
+        grip.className = "ed-grip";
+        grip.setAttribute("aria-hidden", "true");
+        grip.innerHTML = '<svg viewBox="0 0 16 20" width="16" height="20"><path d="M5 5h.1M11 5h.1M5 10h.1M11 10h.1M5 15h.1M11 15h.1" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>';
+        node.prepend(grip);
+        grip.onpointerdown = e => {
+          if (!e.isPrimary || node.querySelector("form")) return;
+          grip.setPointerCapture(e.pointerId);
+          start();
+        };
+        grip.onpointermove = e => {
+          if (drag?.node !== node) return;
+          const bounds = list.getBoundingClientRect();
+          if (e.clientY < bounds.top + 32) list.scrollTop -= 12;
+          if (e.clientY > bounds.bottom - 32) list.scrollTop += 12;
+          highlightDrop(destination(document.elementFromPoint(e.clientX, e.clientY)));
+        };
+        grip.onpointerup = e => {
+          if (drag?.node === node) moveTo(destination(document.elementFromPoint(e.clientX, e.clientY)));
+        };
+        grip.onlostpointercapture = finishDrag;
+      }
+      panel.ondragover = e => {
+        if (!drag) return;
+        e.preventDefault();
+        highlightDrop(destination(e.target));
+        e.dataTransfer.dropEffect = dropTarget ? "move" : "none";
+      };
+      panel.ondrop = e => {
+        if (!drag) return;
+        e.preventDefault();
+        moveTo(destination(e.target));
+      };
+      function renderTree(type, rows, filtering, groupTitle) {
+        const branches = new Map();
+        function branch(path) {
+          if (!branches.has(path)) {
+            branches.set(path, { folders: [], files: [], count: 0 });
+            if (path) branch(parentOf(path)).folders.push(path);
+          }
+          return branches.get(path);
+        }
+        const root = branch("");
+        // The picker projects matching notebooks only. Library management also needs empty folders.
+        if (!picking) {
+          if (!filtering) folders[type].forEach(branch);
+          else if (type === "note" || !currentFilters().reading) {
+            const terms = lower(input.value).trim().split(/\s+/);
+            folders[type].filter(path => terms.every(t => lower(path).includes(t))).forEach(branch);
+          }
+          if (root.folders.length) list.querySelector(".ed-empty-library")?.remove();
+        }
+        for (const { item, row } of rows) {
+          branch(item.category).files.push(row);
+          for (let p = item.category; p; p = parentOf(p)) branch(p).count++;
+          row.dataset.folder = item.category;
+          if (!picking) {
+            row.querySelector("a").draggable = false;
+            movable(row, "", item);
+          }
+        }
+        function draw(container, path, depth) {
+          const group = branch(path);
+          if (path || groupTitle) {
+            const key = path ? type + "/" + path : type;
+            const head = document.createElement("div");
+            head.className = "ed-folder-row";
+            head.dataset.folder = path;
+            head.innerHTML = '<button class="ed-folder-toggle"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="m6 3 5 5-5 5"/></svg>' +
+              (path ? '<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path d="M2 6a2 2 0 0 1 2-2h6l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>' : '') +
+              '<strong></strong><span></span></button>';
+            const toggle = head.firstElementChild;
+            head.querySelector("strong").textContent = path ? basename(path) : groupTitle;
+            head.querySelector("span").textContent = path ? group.count : rows.length;
+            toggle.title = path || groupTitle;
+            if (!picking) {
+              head.insertAdjacentHTML("beforeend", '<button title="新建子文件夹">＋</button><button title="管理文件夹">···</button>');
+              const [, addChild, edit] = head.children;
+              addChild.setAttribute("aria-label", "新建子文件夹 " + path);
+              edit.setAttribute("aria-label", "管理文件夹 " + path);
+              addChild.onclick = () => editFolder("", path, head);
+              edit.onclick = () => editFolder(path, parentOf(path), head);
+              movable(head, path);
+            }
+            const body = document.createElement("div");
+            body.className = path ? "ed-branch" : "ed-picker-group";
+            body.style.setProperty("--depth", depth);
+            body.hidden = !filtering && folded.has(key);
+            toggle.setAttribute("aria-expanded", String(!body.hidden));
+            toggle.onclick = () => {
+              body.hidden = !body.hidden;
+              toggle.setAttribute("aria-expanded", String(!body.hidden));
+              if (!filtering) {
+                if (body.hidden) folded.add(key); else folded.delete(key);
+                safeSet("ed-folded", JSON.stringify([...folded]));
+              }
+            };
+            container.append(head, body);
+            container = body;
+          }
+          group.folders.sort((a,b) => a.localeCompare(b, "zh-CN"));
+          for (const child of group.folders) draw(container, child, depth + 1);
+          container.append(...group.files);
+        }
+        draw(list, "", 0);
+      }
       function render(keep) {
         const top = keep ? list.scrollTop : 0;
         const terms = lower(input.value).trim().split(/\s+/);
-        if (picking) return renderPicker(terms);
+        trashButton.hidden = picking || !noteView || !trash.length;
+        if (!trash.length) inTrash = false;
+        if (picking) return renderPicker(terms, top);
+        trashButton.textContent = inTrash ? "返回笔记" : "已删除 (" + trash.length + ")";
+        newFolder.hidden = graph || favorites || inTrash;
+        add.hidden = !noteView || inTrash;
+        if (inTrash) return renderTrash(terms);
         const filter = currentFilters();
         const last = terms.at(-1);
         const hint = favorites && last.startsWith("#") ? last.slice(1) : "";
         filters.replaceChildren();
-        filters.setAttribute("aria-label", favorites ? "按标签筛选" : "按分类筛选");
+
         function chip(title, pressed, choose) {
           const btn = document.createElement("button");
           btn.textContent = title;
@@ -1452,12 +1777,6 @@
                 () => selected.has(key) ? selected.delete(key) : selected.add(key));
             }
           }
-        } else if (!graph && !noteView) {
-          const kind = bookmarks ? "bookmark" : "article";
-          const names = new Map(entries.filter(a => a.kind === kind).map(a => [lower(a.category), a.category || "未分类"]));
-          if (!names.has(filter.category)) filter.category = null;
-          chip("全部", filter.category === null, () => filter.category = null);
-          for (const [key,name] of names) chip(name, filter.category === key, () => filter.category = key);
         }
         filters.hidden = !filters.childElementCount;
         list.replaceChildren();
@@ -1467,23 +1786,21 @@
           const stars = item.current ? state.threads.filter(t => t.favoritedAt) : item.favorites;
           for (const thread of favorites ? stars : [null]) {
             const tags = (thread?.tags || []).map(lower);
-            if (!favorites && !graph && !noteView) {
-              if (filter.category !== null && lower(item.category) !== filter.category) continue;
-              if (filter.reading && item.read !== (filter.reading === "read")) continue;
-            }
+            if (!favorites && !graph && !noteView && filter.reading && item.read !== (filter.reading === "read")) continue;
             if (favorites && Array.from(selected).some(tag => !tags.includes(tag))) continue;
             if (favorites && color.value && (thread.color || "none") !== color.value) continue;
-            const text = lower([item.title, item.originalTitle, item.refKey, item.path, item.href, item.category || "未分类", ...tags, thread?.anchor?.quote,
+            const text = lower([item.title, item.originalTitle, item.refKey, item.path, item.href, item.category || "根目录", ...tags, thread?.anchor?.quote,
               thread?.anchor?.sectionTitle, ...(thread?.replies || []).map(r => r.text)].join(" "));
             if (terms.every(q => favorites && q.startsWith("#") ? tags.some(t => t.includes(q.slice(1))) : text.includes(q))) {
               rows.push({ item, thread, count: stars.length });
             }
           }
         }
-        if (!rows.length) {
+        const filtering = !!input.value.trim() || (!noteView && !!filter.reading);
+        if (!rows.length && (graph || favorites || filtering || !folders[kind()].length)) {
           const empty = document.createElement("div");
           empty.className = "ed-empty-library";
-          empty.textContent = bookmarks ? (input.value || filter.reading || filter.category !== null ? "没有匹配的书签" : "添加网页链接，阅读原文时可在旁边记笔记") : noteView ? (input.value ? "没有匹配的笔记" : "新建一篇全局笔记，用 [[ 串联多篇文章") :
+          empty.textContent = bookmarks ? (input.value || filter.reading ? "没有匹配的书签" : "添加网页链接，阅读原文时可在旁边记笔记") : noteView ? (input.value ? "没有匹配的笔记" : "新建一篇全局笔记，用 [[ 串联多篇文章") :
             graph ? "没有匹配的文章或笔记" : favorites && !input.value && !selected.size && !color.value
             ? "选中文字后点击 ☆，就能在这里查看收藏" : "没有匹配的文章";
           list.append(empty);
@@ -1494,6 +1811,7 @@
           return;
         }
         if (favorites) rows.sort((a,b) => b.thread.favoritedAt.localeCompare(a.thread.favoritedAt));
+        const treeRows = [];
         for (const { item, thread, count } of rows) {
           const row = document.createElement("div");
           row.className = "ed-library-row";
@@ -1513,16 +1831,33 @@
           if (!thread && !noteView) {
             const bar = document.createElement("div");
             bar.className = "ed-origin-tags";
-            bar.innerHTML = '<span class="ed-tag">' + escHtml(item.category || "未分类") + '</span>' +
-              (count ? '<span>★ ' + count + '</span>' : "");
+            if (count) bar.textContent = "★ " + count;
             link.append(bar);
           }
           row.append(link);
           const token = item.url.split("/")[2];
           async function write(path, data) {
+            const deleting = data.action === "delete-note";
+            const active = noteOwner?.url === item.url || (isGlobal && item.current);
+            if (deleting && active && notebook) {
+              notebook.rememberView();
+              if (!await notebook.flush()) throw Error();
+            }
             const res = await post(path, data, token);
             if (!res.ok) throw Error();
+            if (deleting && active) {
+              if (isGlobal) return location.reload();
+              await selectNote(null);
+            }
+            if (data.action === "label" || data.action === "edit-note") {
+              expandPath(data.category || data.parent, item.kind);
+              const title = data.title || data.alias || item.originalTitle;
+              const change = { url: item.url, kind: item.kind, title, alias: data.alias || "" };
+              syncTitle(change);
+              if (!signal.aborted) titles?.postMessage(change);
+            }
             await load(true);
+            if (item.kind === "note") notebook?.refreshLibrary();
           }
           async function navigate(e) {
             if (e.metaKey || e.ctrlKey) {
@@ -1573,16 +1908,21 @@
               try { await write("/library", { action: "reading", read: !item.read }); }
               catch { toggleRead.disabled = false; status.textContent = "阅读状态保存失败，请重试"; }
             };
+            row.append(toggleRead);
+          }
+          if (!thread) {
+            row.dataset.kind = item.kind;
             const more = document.createElement("button");
             more.className = "ed-article-more";
             more.textContent = "···";
-            more.title = bookmarks ? "管理书签" : "管理文章";
+            more.title = noteView ? "管理笔记" : bookmarks ? "管理书签" : "管理文章";
             more.setAttribute("aria-label", more.title + " " + item.title);
             more.onclick = () => editLabels(row, item, data => write("/library", data), true);
-            row.append(toggleRead, more);
-          }
-          list.append(row);
+            row.append(more);
+            treeRows.push({ item, row });
+          } else list.append(row);
         }
+        if (!favorites) renderTree(kind(), treeRows, filtering);
         list.scrollTop = top;
         status.textContent = bookmarks ? rows.length + " 个书签" : noteView ? rows.length + " 篇全局笔记" : rows.length ? rows.length + (favorites ? " 条收藏" : " 篇文章") :
           favorites && !input.value && !selected.size && !color.value ? "选中文字，点 ☆ 加入收藏" : "没有匹配的结果";
@@ -1591,22 +1931,26 @@
         const id = ++request;
         try {
           if (graph && !picking && notebook) await notebook.flush();
-          const response = await post("/library", {});
+          const response = await post("/library", { action: "tree" });
           if (!response.ok) throw Error();
           const data = await response.json();
           if (id !== request) return;
-          entries = data;
+          entries = data.items;
+          folders = data.folders;
+          trash = data.trash;
           if (isHome) entries.forEach(item => { item.current = false; });
           vocabulary = entries.flatMap(i => i.threadTags);
-          categories = [...new Map(entries.filter(i => i.category).map(i => [lower(i.category), i.category])).values()];
-          if (!bookmarkForm.hidden) suggestCategories();
-          if (isBookmark) {
-            const current = entries.find(item => item.current);
-            if (current) {
-              const title = document.querySelector(".pe-topbar .product");
-              title.textContent = title.title = document.title = current.title;
+          if (noteOwner) {
+            const active = entries.find(i => i.url === noteOwner.url);
+            if (active && active.title !== noteOwner.title) {
+              noteOwner.title = active.title;
+              const label = notes.querySelector(".en-current");
+              if (label) label.textContent = active.title;
+              notes.setAttribute("aria-label", active.title);
             }
           }
+          const current = entries.find(item => item.current);
+          if (current) syncTitle(current);
           render(keep);
         } catch (_) {
           if (id === request) status.textContent = "请用新版预览服务重新打开文章";
@@ -1618,10 +1962,20 @@
         if (document.activeElement?.matches("#notes .en-source")) {
           (picking ? notes.querySelector('[data-note-action="switch"]') : toggle).focus({ preventScroll: true });
         }
+        // Set the dialog's initial focus before showModal can summon the iOS keyboard.
+        if (touch.matches) {
+          list.tabIndex = -1;
+          list.autofocus = true;
+          reader.scrollTo({ top: reader.scrollTop, behavior: "instant" });
+        }
         show();
         toggle.setAttribute("aria-expanded", "true");
-        input.focus({ preventScroll: true });
-        input.select();
+        if (touch.matches) {
+          if (document.activeElement !== list) list.focus({ preventScroll: true });
+        } else {
+          input.focus({ preventScroll: true });
+          input.select();
+        }
         status.textContent = "正在载入…";
         load();
       }
@@ -1630,6 +1984,7 @@
       panel.querySelectorAll("[data-view]").forEach(btn => btn.onclick = () => {
         showForm(false);
         showBookmarkForm(false);
+        inTrash = false;
         bookmarks = btn.dataset.view === "bookmarks";
         addBookmark.hidden = !bookmarks;
         noteView = btn.dataset.view === "notes";
@@ -1642,7 +1997,7 @@
         color.hidden = !favorites;
         readingFilter.hidden = noteView || graph || favorites;
         readingFilter.value = currentFilters().reading;
-        input.placeholder = bookmarks ? "搜索书签标题、分类或网址" : favorites ? "搜索收藏或 #标签" : noteView ? "搜索笔记名称或目录" : graph ? "搜索图谱中的文章或笔记" : "搜索文章、分类或目录";
+        input.placeholder = bookmarks ? "搜索书签标题、文件夹或网址" : favorites ? "搜索收藏或 #标签" : noteView ? "搜索笔记名称或文件夹" : graph ? "搜索图谱中的文章或笔记" : "搜索文章、文件夹或目录";
         if (!touch.matches) input.focus();
         render();
         if (graph) load(true);
@@ -1657,7 +2012,7 @@
           if (!create.hidden) { showForm(false); input.focus(); return; }
           close();
         } else if (el === input || el.matches(".ed-origin")) {
-          const links = Array.from(list.querySelectorAll("a.ed-origin"));
+          const links = Array.from(list.querySelectorAll("a.ed-origin")).filter(a => a.getClientRects().length);
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             const i = links.indexOf(el);
@@ -1712,7 +2067,7 @@
       });
       listen(window, "hashchange", follow);
       follow();
-      return { list, pickNote, refresh() { if (panel.open && !panel.querySelector(".ed-label-editor,[data-ed-reply-form]:not([hidden])")) load(true); } };
+      return { list, pickNote, refresh() { if (panel.open && !drag && !panel.querySelector(".ed-label-editor,[data-ed-reply-form]:not([hidden])")) load(true); } };
     }
 
     // Anchor a point inside a paragraph or figure. A plain scroll offset drifts
@@ -2836,7 +3191,7 @@
     // Click on inline highlight inside <main>
     main.addEventListener("click", function (e) {
       var mark = e.target.closest && e.target.closest("mark.ed-hl");
-      if (!mark || !window.getSelection().isCollapsed) return;
+      if (!mark || !window.getSelection().isCollapsed || referenceFor(mark.closest("a[href]"))) return;
       if ((mark.dataset.status === "tooltip" || touch.matches) && mark.closest("a[href]")) return;
       if (e.pointerType === "touch" || (!e.pointerType && touch.matches)) {
         e.preventDefault();

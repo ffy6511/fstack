@@ -36,6 +36,16 @@ class PreviewTest(unittest.TestCase):
         return subprocess.run([sys.executable, preview.__file__, "--port", str(server.server_port), str(path)],
                               env={**os.environ, **env}, capture_output=True, text=True, timeout=4)
 
+    def test_library_title_is_response_only(self):
+        original = self.a.read_bytes()
+        preview.register(self.a, original)
+        preview.update_article(self.a, dict(action="label", alias='A & B </title> <b>', category=""))
+        html = preview.article_page(self.a)
+        self.assertIn(b'<title data-library-alias>A &amp; B &lt;/title&gt; &lt;b&gt;</title>', html)
+        self.assertEqual(self.a.read_bytes(), original)
+        preview.update_article(self.a, dict(action="label", alias="", category=""))
+        self.assertEqual(preview.article_page(self.a), original)
+
     def test_inline_tooltip(self):
         def write(action, **fields):
             preview.write_edits(self.a, [dict(action=action, id="t", at="2026-12-22", **fields)])
