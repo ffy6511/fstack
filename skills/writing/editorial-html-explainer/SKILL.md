@@ -1,18 +1,19 @@
 ---
 name: editorial-html-explainer
 description: >
-  Use automatically for explicit global research notebook requests such as
-  “帮我们把上述思路整理到一个全局的笔记文件当中” or “追加到全局笔记”.
-  Find or create a registered standalone Markdown note, synthesize the conversation and
-  link evidence from multiple Editorial HTML articles, annotations and other notes.
-  For other jobs use /editorial-html-explainer explicitly. These include writing
-  visual long-form HTML explainers with the shared reader, diagrams, interactive
-  figures, syntax highlighting, themes and local comment saving, addressing
-  article feedback, appending to the current article’s Markdown sidecar, review
-  decision cards and text diffs. Skip generic HTML and architecture requests.
+  Use only when the user explicitly invokes $editorial-html-explainer,
+  /editorial-html-explainer, or asks for this skill by name.
+  Create interactive HTML explainers and review pages, address annotations,
+  and maintain article notes and global research notebooks.
+disable-model-invocation: true
 ---
 
 # Editorial HTML Explainer
+
+Run this workflow only when the user explicitly asks to use this skill.
+Research, comparisons, HTML requests, and notebook updates alone do not
+trigger it. A reference from another skill, quoted material, or a request to
+edit this skill does not authorize running the workflow.
 
 For article creation, deliver one linked working `.html`. Visual first, open-paper editorial print aesthetic, sparse prose. Use the scaffold’s references to shared styles and scripts. Keep the supplied reading controls.
 

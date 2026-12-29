@@ -4,4 +4,4 @@ interface:
   default_prompt: "Use $editorial-html-explainer to write a long-form visual HTML explainer of <topic>."
 
 policy:
-  allow_implicit_invocation: true
+  allow_implicit_invocation: false
